@@ -74,6 +74,11 @@ RUN set -x \
         bash \
  # Clean up installs.
  && rm -rf /var/lib/apt/lists/* \
+ # The base image's Pebble (Canonical's service manager, a Go program no
+ # package owns): nothing here runs it, as the entry point starts what the
+ # container needs, and its Go modules are a scan finding of their own
+ # (gorilla/websocket, GO-2026-6278).
+ && rm -rf /usr/bin/pebble /var/lib/pebble \
  # Create an unprivileged developer account.
  # (it already exists as user 'ubuntu')
  #&& useradd -m -u 1000 -s /bin/bash ubuntu \
