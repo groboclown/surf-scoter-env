@@ -30,6 +30,13 @@
 //!   # in place of the dev container's `mounts: project-clone`
 //!   mounts:
 //!     project-clone: /src/my-project
+//!   # optional; suggestions for the dev container's service, which each
+//!   # developer reviews into their own settings file (`settings_file`)
+//!   runtime:
+//!     cpus: 8
+//!     mem-limit: 16g
+//!     environment: {JAVA_TOOL_OPTIONS: "-Xmx12g"}
+//!     features: [gpu]     # names features provide (`provides`)
 //!
 //! # The environment of the host processes, for every command (optional).
 //! env:
@@ -190,6 +197,11 @@ struct ContainerSection {
     dev_container: Option<String>,
     #[serde(default)]
     mounts: Option<ContainerMounts>,
+    /// The project's suggestions for the dev service; checked as
+    /// `settings_file::check_runtime` does, and only ever merged into a
+    /// developer's settings file through the review.
+    #[serde(default)]
+    runtime: Option<Value>,
 }
 
 /// `container: mounts`: the dev container's mounts the project may change.
@@ -652,6 +664,16 @@ fn parse_container(
             return (None, None);
         }
     };
+    if let Some(runtime) = &section.runtime {
+        match serde_json::to_value(runtime) {
+            Ok(json) => {
+                for (key, message) in super::settings_file::check_runtime(&json, "runtime") {
+                    problem(&key, message);
+                }
+            }
+            Err(e) => problem("runtime", e.to_string()),
+        }
+    }
     let project_clone_mount = match section.mounts.and_then(|mounts| mounts.project_clone) {
         Some(path) => match container_path_problem(&path) {
             Some(message) => {
@@ -1000,6 +1022,41 @@ mod tests {
         let (result, container) = parse_checked(&with("rel"), Path::new(PROJECT));
         assert!(result.is_err());
         assert_eq!(container, Some(ContainerRef::Name("dev-env".to_string())));
+    }
+
+    #[test]
+    fn parse_runtime() {
+        let with =
+            |runtime: &str| format!("container:\n  dev-container: dev-env\n  runtime: {runtime}\n");
+        let config = parse_text(&with(
+            "{cpus: 8, mem-limit: 16g, environment: {A: b}, tmpfs: [{path: /s, size: 1g}], features: [gpu]}",
+        ))
+        .unwrap();
+        // Kept as written, for the universal configuration file.
+        assert_eq!(config.raw["container"]["runtime"]["features"][0], "gpu");
+        for (runtime, expected) in [
+            ("[cpus]", "container.runtime: must be a mapping"),
+            (
+                "{devices: [/dev/kvm]}",
+                "container.runtime.devices: unknown key",
+            ),
+            (
+                "{cap_add: [SYS_ADMIN]}",
+                "container.runtime.cap_add: unknown key",
+            ),
+            (
+                "{environment: {A: $HOME}}",
+                "container.runtime.environment.A: can't have a `$`",
+            ),
+            ("{features: [a/b]}", "container.runtime.features[0]"),
+            (
+                "{mem-limit: lots}",
+                "container.runtime.mem-limit: must be a size",
+            ),
+        ] {
+            let message = error(&with(runtime));
+            assert!(message.contains(expected), "{runtime}: {message}");
+        }
     }
 
     #[test]

@@ -4,9 +4,10 @@
 Approval never reads a report.  It takes a working directory's id and the
 id of the analysis the reviewer last showed, and:
 
-* snapshots the working directory again, and refuses unless its files and
-  host file are exactly what that analysis named (VER-28);
-* checks it again, and refuses while any check refuses;
+* snapshots the working directory again, and refuses unless its files,
+  host file and settings file are exactly what that analysis named (VER-28);
+* checks it again, and refuses while any check refuses, or the dev
+  environment's compose file can't be assembled with its settings;
 * resolves the host file again: the developer's own entries are kept, the
   rest found again through the path checks, and any difference is shown;
 * under the store's lock (VER-35), stores the build's files and the host
@@ -76,7 +77,10 @@ def approve(
     wd = workdir.open_workdir(config, workdir_id)
     record = wd.analysis(analysis_id)
     inspection = analyze.inspect(config, wd, generate=generate, path_env=path_env)
-    if inspection.files.manifest.id != record.files.id or inspection.host_hash != record.host_file:
+    if (
+        inspection.files.manifest.id != record.files.id or inspection.host_hash != record.host_file
+        or inspection.settings_hash != record.settings_file
+    ):
         raise workdir.PullErr(
             f"The working directory changed since analysis {analysis_id}: analyze it again, "
             "and review what changed."
@@ -87,6 +91,9 @@ def approve(
             "The configuration can't be approved; the checks refuse it:\n"
             + "\n".join(f"  {f.key}: {f.message}" for f in refused)
         )
+    compose_errors = [jdata.req_str(e, "text") for e in jdata.find_list(inspection.runtime, "errors") or []]
+    if compose_errors:
+        raise workdir.PullErr("The configuration can't be approved: " + "\n".join(compose_errors))
     resolution = host_file.resolve(inspection.staged, path_env, inspection.host_contents)
     if resolution.report.refused:
         raise workdir.PullErr(
@@ -113,6 +120,7 @@ def approve(
                 verified.get_blob(entry.sha256, entry.size)
         new = configs.LockedConfig(
             configs.new_config_id(now), name, link.id, now, inspection.build.manifest, resolution.contents,
+            inspection.settings,
         )
         link.in_use = new.id
         link.unlocked = None

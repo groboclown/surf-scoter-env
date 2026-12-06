@@ -29,6 +29,12 @@ container:
   # (default: the dev container's `mounts: project-clone`)
   mounts:
     project-clone: /src/my-project
+  # optional; suggestions for running the dev container (see "Runtime suggestions")
+  runtime:
+    cpus: 8
+    mem-limit: 16g
+    environment: {JAVA_TOOL_OPTIONS: "-Xmx12g"}
+    features: [gpu]
 # optional; the network destinations the container needs (see "Egress")
 egress:
   - host: registry.npmjs.org
@@ -79,6 +85,23 @@ The container directory, and every parent its `dev-env.yaml` builds on, must be 
 `mounts: project-clone` (optional) says where the project's clone is mounted in the container, in place of the dev container's own `mounts: project-clone` (`/src/my-project`, say, rather than `/project`).  It's a container path, held to the same rules as the dev container's mount points (see [the `dev-env.yaml` file](project-dockerfile.md#the-dev-envyaml-file)), and it can't be at, or inside, the container's other mounts.  It only moves where the container sees the clone: on the host, the clone is always the setup's `project-state: paths: project-clone-dir` itself.
 
 The `dev-env.yaml` file says how to run the container, including where the broker is inside it (`broker-bin`).  The command that starts the broker comes from the system configuration's `docker` section (its `runs: broker` key).
+
+### Runtime suggestions
+
+`runtime` (optional) suggests how to run the dev container: more memory for a large build, say, or a GPU.  It's only a suggestion.  Each developer's pull, lock and review writes it into their own [settings file](contributors/user-owned-project-files.md#the-settings-file), and the review shows the result.  Each developer's values there win, and they can decline any suggestion.  A run applies each remaining suggestion only within the limits of the developer's `dev` variant (`scoter compose show`).  One outside them isn't applied, and the review says so.  Every key is optional:
+
+| Key | Value | In the compose file |
+| --- | --- | --- |
+| `cpus` | a number above 0 | `cpus` |
+| `mem-limit` | a size, such as `16g` | `mem_limit` and `memswap_limit` |
+| `pids-limit` | a whole number above 0 | `pids_limit` |
+| `shm-size` | a size | `shm_size` |
+| `read-only-root` | `true` or `false` | `read_only` |
+| `environment` | variable names to text | `environment` |
+| `tmpfs` | a list of `{path, size}`, each path a container path | size-limited `tmpfs` mounts |
+| `features` | names features provide, such as `gpu` | the feature each developer's installation provides it with |
+
+Sizes are a number with an optional unit (`k`, `m`, `g`, `t`, with or without `b`), with no spaces.  No text may have a `$`: values are taken as written.  Nothing else can be suggested.  There's no raw compose, and no devices, capabilities, mounts, ports or variants.  A suggested feature names what's needed (`gpu`), not how to provide it.  Each developer's installation maps the name to the one feature file that `provides` it, such as `gpu-nvidia`.  When none provides it, or more than one does, the developer chooses.
 
 ## Egress
 

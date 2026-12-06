@@ -1,0 +1,44 @@
+# The Squid gateway (containers/network-gateway-squid): tunnels `tls` rules
+# through, and never looks inside TLS.
+role: gateway
+frame: 1
+description: Squid; tunnels TLS, no inspection, no secrets
+# The gateway's settings (see `dev-env` in setup.yaml).  They're the
+# variant's own: no setup file can set them too.
+setup:
+  dev-env:
+    paths:
+      network-gateway: ${scoter:distribution-dir}/containers/network-gateway-squid
+    values:
+      network-gateway-image: ${dev-env-image-prefix}network-gateway-squid
+      # The checks on egress rules are for this gateway, and the setup's
+      # fingerprint changes with it, so a different one asks for a new pull.
+      network-gateway-name: squid
+      # Where the gateway container reads the configuration
+      # `network-gateway-write-config` makes (mounted read-only).
+      network-gateway-config-mount: /user-space/egress-hosts.txt
+      # Whether the gateway looks inside TLS, and so is given the run's CA
+      # key.  Squid doesn't: it gets an empty directory in its place.
+      network-gateway-reads-tls: 'no'
+    runs:
+      # Given the universal configuration file (`{x:universal}`) and where to
+      # write (`{x:output}`), writes the gateway's configuration from the
+      # egress rules, and prints JSON saying what it enforces and what it
+      # refuses.  It exits with 1, writing nothing, when it refuses any rule.
+      network-gateway-write-config:
+        - ${python:script}
+        - ${scoter:distribution-bin-dir}/gateway_squid.py
+        - '{x:universal}'
+        - '{x:output}'
+      # `network-gateway-post-start`, when set, runs once the gateway has
+      # started, with the universal configuration file (`{x:universal}`) and
+      # the gateway's container (`{x:gateway-container}`).  Squid needs
+      # nothing.
+service:
+  pids_limit: 128
+  mem_limit: 256m     # a proxy with no cache
+  logging:
+    options:
+      max-size: 10m   # the access log goes to stdout
+  restart: unless-stopped
+rules: {}

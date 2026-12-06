@@ -13,11 +13,11 @@ This document describes which files the container can see, how they get there, a
 | --- | --- | --- | --- |
 | `project-clone` | A clone of your project, the directory itself | Read-write, at `mounts: project-clone` (default `/project`), or the project file's `container: mounts: project-clone` | The container |
 | `setup` | SSH host key, `authorized_keys`, bridge command list | Read-only, at `mounts: setup` (default `/opt/surf-scoter-setup`) | `scoter` on the host |
-| `resources` | Compose file, compose `.env`, the universal configuration file | Not mounted | `scoter` on the host |
+| `resources` | Compose file (`docker-compose.json`), the universal configuration file | Not mounted | `scoter` on the host |
 
 The dev container also gets its *persistent store*: a container volume, not a host directory, mounted read-write at `mounts: persistent-store` (default `/persistent-store`) and kept between runs (see [below](#the-persistent-store)).  The gateway container mounts its configuration (`resources/gateway-config`, made from the egress rules), read-only; the dev container doesn't get it.  Nothing else from your host is mounted.  In particular, the dev container never gets your home directory, your SSH keys, your cloud credential files, or the container runtime's socket.
 
-Every mount is written in the compose file's long form, from values `scoter` checks: the mount points from `dev-env.yaml` and the project file must be plain container paths, so none can add a line to the `.env` file or an option to the mount ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file)).
+Every mount is written in the compose file's long form, from values `scoter` checks: the mount points from `dev-env.yaml` and the project file must be plain container paths, so none can add a mount option or anything else to the compose file ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file)).
 
 ### The project clone is a clone, not your project
 

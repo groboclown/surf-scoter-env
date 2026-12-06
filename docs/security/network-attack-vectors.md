@@ -20,7 +20,7 @@ Code in the dev container wants to:
 | Requests to the gateway, hostnames | Code in the dev container | The gateway: see its page |
 | DNS answers for allowed domains | Whoever runs those domains' DNS | The gateway's address checks, and [`egress.nft`](../../containers/firewall-router/egress.nft) |
 | DNS queries from the dev container | Code in the dev container | The container runtime's resolver |
-| Network topology and start order | Your settings | [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml), [firewall `entrypoint.sh`](../../containers/firewall-router/entrypoint.sh) |
+| Network topology and start order | Your settings | [`frame.yaml`](../../dist-files/defaults/frame.yaml), [firewall `entrypoint.sh`](../../containers/firewall-router/entrypoint.sh) |
 | Forwarded ports | You, through the IDE | [`sshd_config`](../../containers/dev-env/sshd_config), IDE settings |
 
 
@@ -75,7 +75,7 @@ What's left:
 ### NET-3: DNS from the dev container
 
 **Severity:** High, if the channel exists.  **Status:** Unverified (N8).
-**Where:** the `isolated` network in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml); the container runtime's resolver (Docker's embedded DNS, Podman's `aardvark-dns`).
+**Where:** the `isolated` network in [`frame.yaml`](../../dist-files/defaults/frame.yaml); the container runtime's resolver (Docker's embedded DNS, Podman's `aardvark-dns`).
 
 The firewall limits the gateway's DNS, but the dev container has its own path to the runtime's resolver on the isolated network.  If that resolver forwards queries for external names, DNS becomes an exfiltration and command channel that bypasses the gateway entirely.
 
@@ -86,7 +86,7 @@ The firewall limits the gateway's DNS, but the dev container has its own path to
 ### NET-4: Proxy bypass
 
 **Severity:** High.  **Status:** Mitigated (N1).
-**Where:** `internal: true` and the `dev` service's `networks` in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** `internal: true` and the `dev` service's `networks` in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 The dev container has no route out except the gateway.  The proxy environment variables are only a convenience.  Everything else on this page assumes this holds.
 
@@ -112,7 +112,7 @@ The dev container has no route out except the gateway.  The proxy environment va
 ### NET-7: Traffic without firewall rules
 
 **Severity:** Medium.  **Status:** Unverified (N6).
-**Where:** the health check, `depends_on` and `restart` policies in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml); the firewall's [`entrypoint.sh`](../../containers/firewall-router/entrypoint.sh).
+**Where:** the health check, `depends_on` and `restart` policies in [`frame.yaml`](../../dist-files/defaults/frame.yaml); the firewall's [`entrypoint.sh`](../../containers/firewall-router/entrypoint.sh).
 
 The gateway starts only after the firewall reports its rules loaded.  Both use `restart: unless-stopped`, and nothing tests what happens to the gateway, which lives in the firewall's network namespace, if the firewall restarts or its rules are deleted.
 
@@ -151,7 +151,7 @@ A forwarded port lets the container serve content to the host's `localhost`, and
 
 Changes to these files can weaken the network properties, and need a security review:
 
-* [`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml): networks, capabilities, start order.
+* [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) (and the variants beside it): networks, capabilities, start order.
 * [`containers/firewall-router/`](../../containers/firewall-router/): the firewall rules and their start-up checks.
 * Each gateway's container and script: see the [Squid](network-gateway-squid-attack-vectors.md#sensitive-code), [seekrit](network-gateway-seekrit-attack-vectors.md#sensitive-code) and [Envoy](network-gateway-envoy-attack-vectors.md#sensitive-code) pages.
 * [`containers/dev-env/sshd_config`](../../containers/dev-env/sshd_config): forwarding settings.

@@ -191,7 +191,7 @@ class PrepareTest(PullBase):
         env = EnvironmentDesc(
             host="scoter-x", dev_env_name="", firewall_router_name="", network_gateway_name="",
             project_dir="", resources_dir="", project_clone_dir="", setup_dir="", compose_file="",
-            compose_env_file="", dev_env_ssh_port="2000", dev_env_ssh_user="me",
+            dev_env_ssh_port="2000", dev_env_ssh_user="me",
             created_at="2026-11-03T10:00:00", suc=json.loads(prepared.config.dumps()), pid=os.getpid(),
         )
         config = self.config()

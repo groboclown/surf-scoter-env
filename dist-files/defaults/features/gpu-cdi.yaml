@@ -1,0 +1,10 @@
+# NVIDIA GPUs through the Container Device Interface (Podman, or Docker with
+# CDI enabled).  Needs `nvidia-ctk cdi generate` run on the host.
+applies-to: dev
+frame: 1
+description: NVIDIA GPUs through CDI (Podman)
+provides: [gpu]
+risk-level: 8.0
+service:
+  devices:
+    - nvidia.com/gpu=all

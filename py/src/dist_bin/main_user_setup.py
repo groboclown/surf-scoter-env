@@ -14,6 +14,7 @@ from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
     checks,
+    compose,
     defaults,
     fileutil,
     gen_parser,
@@ -112,6 +113,7 @@ def report_guarded_settings(config: UserConfig) -> None:
     report = [
         *setup_check.simple_check_overrides(config),
         *(str(change) for change in setup_check.guarded_changes(config)),
+        *compose.own_files(config),
     ]
     if not report:
         print("Good.  Your setup changes none of the guarded settings.")

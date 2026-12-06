@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from . import checks, jdata
+from . import checks, compose, jdata
 from .user_config import UserConfig
 
 # The tool's locations that depend on the project, or on where the tool runs.
@@ -373,4 +373,5 @@ def setup_report(config: UserConfig) -> list[str]:
         *host_command_report(config),
         *simple_check_overrides(config),
         *(str(change) for change in guarded_changes(config)),
+        *compose.own_files(config),
     ]

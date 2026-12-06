@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 import main_pull
-from surf_scoter_lib import generator, subcommand
+from surf_scoter_lib import generator, settings_file, subcommand
 from surf_scoter_lib.pull import analyze, approve, seed, workdir
 from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, store
@@ -89,6 +89,70 @@ class PullBase(DistTest):
 class PullTest(PullBase):
     """The phases, on a scratch distribution and project, with the real generator."""
 
+    def test_runtime_in_report(self) -> None:
+        """The report has the dev environment the configuration runs: the setup's variants, no settings."""
+        self.drop_shell(self.files)
+        seeded = self.seed(working_tree=True)
+        runtime = self.analyze(seeded.workdir_id)["runtime"]
+        self.assertEqual(runtime["variants"], {"firewall": "default", "gateway": "squid", "dev": "default"})
+        self.assertEqual((runtime["settings"], runtime["errors"]), (False, []))
+
+    def test_suggestions_merged(self) -> None:
+        """The project's `container: runtime` is written into the settings file, and the review says what became of it."""
+        self.drop_shell(self.files)
+        project = self.files / "project.yaml"
+        project.write_text(project.read_text(encoding="utf-8").replace(
+            "  dev-container-path: ./env\n",
+            "  dev-container-path: ./env\n  runtime:\n    cpus: 4\n    pids-limit: 100\n"
+            "    environment: {MAVEN_OPTS: '-Xmx2g'}\n    features: [gpu]\n",
+        ), encoding="utf-8")
+        seeded = self.seed(working_tree=True)
+        text = settings_file.read(seeded.path / settings_file.FILE_NAME)
+        assert text is not None  # nosec: B101
+        self.assertTrue(text.startswith(settings_file.STARTER))
+        self.assertEqual(settings_file.suggested_in(text), {
+            # Both shipped GPU features provide `gpu`: the developer chooses.
+            "cpus": 4, "pids-limit": 100, "environment": {"MAVEN_OPTS": "-Xmx2g"}, "features": {"gpu": None},
+        })
+        self.assertFalse(seeded.unchanged)
+        report = self.analyze(seeded.workdir_id)
+        runtime = report["runtime"]
+        self.assertEqual(runtime["errors"], [])
+        status = {s["item"]["text"]: (s["status"], s["change"]) for s in runtime["suggestions"]}
+        self.assertEqual(status, {
+            "cpus": ("applied", "new"), "pids-limit": ("refused", "new"),
+            "environment:MAVEN_OPTS": ("applied", "new"), "features:gpu": ("unmapped", "new"),
+        })
+        notes = [n["text"] for n in runtime["notes"]]
+        self.assertTrue(any("gpu-cdi, gpu-nvidia each provide it" in n for n in notes), notes)
+        self.assertTrue(any("`pids-limit` isn't applied" in n for n in notes), notes)
+        self.assertTrue(any("suggestions for the dev environment aren't applied" in r for r in report["recommendations"]))
+        # The runtime isn't shown as the dev container's own value.
+        self.assertNotIn("runtime", report["dev-container"]["project"])
+
+        # The developer picks a feature, and declines one; the project changes its mind.
+        own, _ = settings_file.split(text)
+        settings_file.write(seeded.path, settings_file.with_suggested(
+            own + "features: [gpu-cdi]\ndeclined: [cpus]\n", settings_file.suggested_in(text),
+        ) or "")
+        approved = self.approve(seeded.workdir_id, self.analyze(seeded.workdir_id)["id"])
+        kept = configs.load_config(store.VerifiedStore.open(self.verified), self.link().id, approved.config_id)
+        self.assertIn("features: [gpu-cdi]", (kept and kept.settings_file) or "")
+        project.write_text(project.read_text(encoding="utf-8").replace("cpus: 4", "cpus: 6").replace(
+            "    environment: {MAVEN_OPTS: '-Xmx2g'}\n", "",
+        ), encoding="utf-8")
+        again = self.seed(working_tree=True)
+        merged = settings_file.read(again.path / settings_file.FILE_NAME) or ""
+        self.assertIn("features: [gpu-cdi]\ndeclined: [cpus]\n", merged)
+        self.assertEqual(settings_file.suggested_in(merged), {"cpus": 6, "pids-limit": 100, "features": {"gpu": None}})
+        runtime = self.analyze(again.workdir_id)["runtime"]
+        status = {s["item"]["text"]: (s["status"], s["change"], s["before"]) for s in runtime["suggestions"]}
+        self.assertEqual(status["cpus"][:2], ("declined", "changed"))
+        self.assertEqual(status["cpus"][2]["text"], "4")
+        self.assertEqual(status["features:gpu"][:2], ("yours", "same"))
+        self.assertEqual([w["text"] for w in runtime["withdrawn"]], ["environment:MAVEN_OPTS"])
+        self.assertIn("gpu-cdi", runtime["features"])
+
     def test_the_loop(self) -> None:
         """Seed, analyze, edit, notice the change, analyze again, approve."""
         seeded = self.seed()
@@ -115,7 +179,7 @@ class PullTest(PullBase):
 
         self.drop_shell(files)
         changed = analyze.changed(self.config(), seeded.workdir_id, report["id"])
-        self.assertEqual(changed, {"added": [], "removed": [], "changed": ["project.yaml"], "host-file": False})
+        self.assertEqual(changed, {"added": [], "removed": [], "changed": ["project.yaml"], "host-file": False, "settings-file": False})
         with self.assertRaisesRegex(workdir.PullErr, "changed since analysis"):
             self.approve(seeded.workdir_id, report["id"])
         again = self.analyze(seeded.workdir_id)

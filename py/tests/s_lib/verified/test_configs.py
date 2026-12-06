@@ -37,6 +37,11 @@ class ConfigsJsonTest(unittest.TestCase):
         other = replace(config, id=configs.new_config_id(NOW), name="other", created_at=NOW.replace(year=2027))
         self.assertEqual(other.content_id, config.content_id)
         self.assertNotEqual(replace(config, host_file={"commands": {"x": 1}}).content_id, config.content_id)
+        # The settings file's text is kept as written, and is part of what it holds.
+        settings = replace(config, settings_file="# mine\ncpus: 2\n")
+        self.assertEqual(configs.LockedConfig.from_json(settings.to_json()), settings)
+        self.assertNotIn("settings-file", config.to_json())
+        self.assertNotEqual(settings.content_id, config.content_id)
         bad = config.to_json()
         bad["snapshot"]["id"] = "sha256:other"
         with self.assertRaisesRegex(ValueError, "doesn't match"):

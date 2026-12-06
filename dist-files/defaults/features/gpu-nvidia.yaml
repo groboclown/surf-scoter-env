@@ -1,0 +1,15 @@
+# NVIDIA GPUs through the NVIDIA container toolkit's runtime (Docker).  The
+# dev container can then use the host's GPUs directly.
+applies-to: dev
+frame: 1
+description: NVIDIA GPUs through the NVIDIA container runtime (Docker)
+provides: [gpu]
+risk-level: 8.0
+service:
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]

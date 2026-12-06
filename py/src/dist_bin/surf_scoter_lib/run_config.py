@@ -5,14 +5,15 @@ The run finds the project (`scoter`'s found scope) but never parses its
 files.  It runs the environment's configuration in use:
 
 * **Locked:** restored from the store into a private staging directory,
-  each blob checked against its hash, with its host file.
+  each blob checked against its hash, with its host and settings files.
 * **Unlocked:** the unlocked copy, read as seeding reads a source (links,
   special files and the limits refused) and staged; never built from where
   it is.  Its commands are resolved as the run starts, through the path
   checks, and the changes listed: BRIDGE-11 is knowingly open while unlocked.
 
-The generator then reads only the staged copy (`--config-dir`) and its host
-file (`--host-file`), so host commands run only from the host file's paths.
+The generator then reads only the staged copy (`--config-dir`), its host
+file (`--host-file`), so host commands run only from the host file's paths,
+and its settings file (`--settings-file`), if it has one.
 On every run:
 
 * the checks run again, and a refusal stops the run, saying which check,
@@ -34,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checks, fileutil, host_file, jdata, review
+from . import checks, fileutil, host_file, jdata, review, settings_file
 from .active_env import ActiveEnvironmentSet
 from .err import SurfScoterErr
 from .pull import seed, unlocked
@@ -131,11 +132,18 @@ def _stage_locked(
 def stage_config(
     verified: store.VerifiedStore, config: configs.LockedConfig, dest: Path, limits: snapshot.SnapshotLimits,
 ) -> None:
-    """Restore a locked configuration into `dest` (empty, private): `files/`, and its host file beside it."""
+    """Restore a locked configuration into `dest` (empty, private): `files/`, and its host and settings files beside it."""
     files = dest / FILES_DIR
     files.mkdir(mode=fileutil.MODE_USER_RWX)
     snapshot.restore(verified, config.snapshot, files, limits)
     host_file.write(dest, config.host_file)
+    if config.settings_file is not None:
+        settings_file.write(dest, config.settings_file)
+
+
+def _config_args(dest: Path) -> list[str]:
+    """The generator's arguments for the configuration staged in `dest`, but its host file."""
+    return ["--config-dir", str(dest / FILES_DIR), *settings_file.generator_args(dest / settings_file.FILE_NAME)]
 
 
 def check_config(
@@ -155,7 +163,7 @@ def check_config(
     stage_config(verified, config, dest, lookup.limits(found_config))
     run = _generate(
         found_config,
-        [*found.generator_args(), "--config-dir", str(dest / FILES_DIR), "--host-file", str(dest / host_file.FILE_NAME)],
+        [*found.generator_args(), *_config_args(dest), "--host-file", str(dest / host_file.FILE_NAME)],
         dest, "generator", generate,
     )
     report = checks.check_with_host_file(run, path_env)
@@ -164,14 +172,51 @@ def check_config(
     return run
 
 
+def stage_in_use(found_config: UserConfig, dest: Path, *, generate: seed.Generate) -> tuple[UserConfig, str] | None:
+    """The project's configuration in use (or its unlocked copy), staged into `dest` (empty, private).
+
+    Its SUC, from the generator, with its settings file but not its host
+    file, and what it is, for a message; None outside a project, or for a
+    project with no configuration.  For `scoter compose`: none of a run's
+    checks are made.
+    """
+    found = found_config.found_project()
+    if found is None:
+        return None
+    _, file_name = seed.files_location(found_config, found)
+    limits = lookup.limits(found_config)
+    root = found_config.optional_path("verification", "store")
+    project_dir = os.path.realpath(found.project_dir)
+    env_id = store.project_id(found_config, project_dir)
+    verified = store.VerifiedStore.open(root) if root is not None and root.is_dir() else None
+    link = None if verified is None else configs.load_link(verified, project_dir, env_id)
+    if verified is None or link is None:
+        return None
+    if link.unlocked is not None:
+        try:
+            unlocked_root = unlocked.root(found_config, env_id)
+        except unlocked.UnlockedErr as err:
+            raise RunRefused(str(err)) from err
+        _stage_unlocked(unlocked_root, file_name, dest, limits)
+        what = f"your unlocked copy, {unlocked_root}"
+    elif link.in_use is not None:
+        what = f"`{_stage_locked(verified, link, dest, limits).name}`, in use"
+    else:
+        return None
+    run = _generate(found_config, [*found.generator_args(), *_config_args(dest)], dest, "generator", generate)
+    return run, what
+
+
 def _stage_unlocked(root: Path, file_name: str, dest: Path, limits: snapshot.SnapshotLimits) -> jdata.DictJsonData:
     try:
-        source, host = unlocked.read(root, file_name, limits)
+        source, host, settings = unlocked.read(root, file_name, limits)
     except unlocked.UnlockedErr as err:
         raise RunRefused(str(err)) from err
     files = dest / FILES_DIR
     files.mkdir(mode=fileutil.MODE_USER_RWX)
     snapshot.write_files(source.manifest, files, limits, lambda rel, _: source.contents[rel])
+    if settings is not None:
+        settings_file.write(dest, settings)
     return host if host is not None else host_file.empty()
 
 
@@ -216,7 +261,8 @@ def prepare(
 
     notices: list[str] = []
     warnings: list[str] = []
-    base_args = [*found.generator_args(), "--config-dir", str(dest / FILES_DIR)]
+    # With the settings file once it's staged, if there is one.
+    base_args = found.generator_args()
     in_use: configs.LockedConfig | None = None
     if link.unlocked is not None:
         try:
@@ -224,7 +270,7 @@ def prepare(
         except unlocked.UnlockedErr as err:
             raise RunRefused(str(err)) from err
         previous = _stage_unlocked(root, file_name, dest, limits)
-        staged = _generate(found_config, base_args, dest, "generator-commands", generate)
+        staged = _generate(found_config, [*base_args, *_config_args(dest)], dest, "generator-commands", generate)
         resolution = host_file.resolve(staged, path_env, previous)
         if resolution.report.refused:
             raise RunRefused(_refusal(staged, resolution.report.refused))
@@ -240,7 +286,8 @@ def prepare(
                 "`scoter unlock` refuses while they're there; move or remove them."
             )
     run = _generate(
-        found_config, [*base_args, "--host-file", str(dest / host_file.FILE_NAME)], dest, "generator", generate,
+        found_config, [*base_args, *_config_args(dest), "--host-file", str(dest / host_file.FILE_NAME)],
+        dest, "generator", generate,
     )
 
     # The checks, on every run (VER-22).

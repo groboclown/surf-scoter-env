@@ -101,28 +101,11 @@ gateway_log() {
 }
 
 it_say "the user's setup chooses the Envoy gateway, with its post-start"
+# The gateway variant carries the gateway's settings; added to the
+# `dev-env` section lib.sh writes last.
 cat >> "${SURF_SCOTER_HOME}/setup.yaml" <<'YAML'
-dev-env:
-    paths:
-        network-gateway: ${scoter:distribution-dir}/containers/network-gateway-envoy
-    values:
-        network-gateway-image: ${dev-env-image-prefix}network-gateway-envoy
-        network-gateway-name: envoy
-        network-gateway-config-mount: /user-space/gateway/envoy.json
-        network-gateway-reads-tls: 'no'
-    runs:
-        network-gateway-write-config:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_envoy.py
-            - '{x:universal}'
-            - '{x:output}'
-            - '{x:ca-cert}'
-            - '{x:ca-key}'
-        network-gateway-post-start:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_postrun_envoy.py
-            - '{x:universal}'
-            - '{x:gateway-container}'
+    role-variants:
+        gateway: envoy
 YAML
 
 it_say "user setup"

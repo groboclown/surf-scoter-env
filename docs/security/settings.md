@@ -3,11 +3,11 @@
 Much of what keeps an environment contained comes not from the project or from Surf Scoter's code, but from files Surf Scoter ships as defaults:
 
 * the default system configuration, [`dist-files/setup.yaml`](../../dist-files/setup.yaml);
-* the compose file that wires the containers together, [`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml);
+* the compose frame that wires the containers together, [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml), and the variant that fills in each container's service, in [`dist-files/defaults`](../../dist-files/defaults/);
 * the firewall container, [`containers/firewall-router`](../../containers/firewall-router/);
 * the gateway container: Squid, [`containers/network-gateway-squid`](../../containers/network-gateway-squid/), by default, or seekrit-proxy, [`containers/network-gateway-seekrit`](../../containers/network-gateway-seekrit/).
 
-You can replace every one of them through your own [system configuration](../system-config-file.md).
+You can replace every one of them but the frame through your own [system configuration](../system-config-file.md); the frame belongs to the installation, and is changed only there.
 
 **How to weigh these.**  Surf Scoter maintains and reviews the shipped defaults, but changes you make are yours to review.  These files come from you, not from a project you cloned, so they rank below project-supplied files as a target for analysis.  They still deserve their own scrutiny: together they provide almost every [required network property](network.md#required-properties).  A mistake in a project file affects that project.  A mistake here silently removes the protection for every project you run.
 
@@ -36,16 +36,20 @@ These keys from [`dist-files/setup.yaml`](../../dist-files/setup.yaml) carry the
 | `project-state: values: persistent-store-volume`, `persistent-store-prefix` | The dev container's persistent store, and how `scoter cleanup` recognizes the tools' volumes | Keep the name different for each project, or two projects' containers share one store.  A prefix that matches other volumes lets `scoter cleanup --persistent-stores` remove them. |
 | `git-vcs: runs: *`, `file-vcs: runs: *` | How the project clone is created, refreshed and merged back | None of them may run with the clone as its working directory or repository, or push into it: Git would run the clone's hooks on your host ([FILE-1](files-attack-vectors.md#file-1-scoter-run-runs-git-inside-the-project-clone)).  `refresh-bundle`, `set-clone-origin` and `fetch-changes-into` are guarded. |
 | `docker: runs: inspect-volume`, `create-volume`, `remove-volume`, `list-volumes` | The persistent store volume | `inspect-volume` must fail only when the volume isn't there, or `scoter run` tries to create it again, which fails with Podman. |
-| `dev-env: runs: network-gateway-write-config` | Turns the egress rules into the gateway's configuration | A command that writes a broader list than the rules say breaks N2. |
-| `dev-env: values: network-gateway-name` | The gateway the egress rules are enforced by | Part of the setup a pull records; a gateway that enforces less than its name suggests weakens N2. |
-| `dev-env: values: network-gateway-reads-tls` | Whether the gateway is given the run's CA key | `'yes'` only for a gateway that looks inside TLS: any gateway given the key can intercept the dev container's TLS to any host.  With it, the key is readable by others, so keep the resources directory inside one only you can use. |
+| `dev-env: role-variants` | The variant for each container: `firewall`, `gateway` and `dev` (see [the compose file](#the-compose-file)) | A variant sets its container's defences and, for the firewall and gateway, the container it's built from and the programs it runs.  Choosing another replaces that part of the network: recheck every property.  Guarded. |
+| `dev-env: path-lists: compose-search` | Where variants and features are found, first match winning | A file found here is trusted, not reviewed: it can name host programs.  A directory inside a project, its repository or its clone is refused.  Guarded, and `scoter user-setup` lists each variant or feature of your own, or copy you changed. |
+| `dev-env: values: policy-mode`, `value-lists: accepted-risks` | What `scoter run` does when the compose file takes a risk, and the risks you accept everywhere | `warn` runs whatever the findings, and is quiet at the `error` log level.  An accepted risk is never reported again, for any project.  Both are guarded. |
+| A configuration's settings file (`settings.yaml`) | That configuration's variants (`roles`), features, `dev` limits, environment and tmpfs, accepted risks, and which project suggestions it declines ([the settings file](../contributors/user-owned-project-files.md#the-settings-file)) | It isn't a setup file, so nothing in it is guarded: its `roles` can choose another gateway, or firewall, for one project.  It's changed only through `scoter unlock` and `scoter lock`, whose review shows the variants in effect and the compose file's findings; check them there. |
+| `dev-env: values: container-engine` | Picks the frame's Podman or Docker content (`userns_mode: keep-id`) | Set it to the tool `docker: programs: exec` runs.  Guarded. |
+| `dev-env: runs: network-gateway-write-config` | Turns the egress rules into the gateway's configuration; set by the gateway variant | A command that writes a broader list than the rules say breaks N2. |
+| `dev-env: values: network-gateway-name` | The gateway the egress rules are enforced by; set by the gateway variant | Part of the setup a pull records; a gateway that enforces less than its name suggests weakens N2. |
+| `dev-env: values: network-gateway-reads-tls` | Whether the gateway is given the run's CA key; set by the gateway variant | `'yes'` only for a gateway that looks inside TLS: any gateway given the key can intercept the dev container's TLS to any host.  With it, the key is readable by others, so keep the resources directory inside one only you can use. |
 | `dev-env: runs: network-gateway-mk-ca` | Makes each run's CA, which the dev container trusts | A CA that's reused, or whose key others can read, lets anyone with it intercept the dev container's TLS to any host.  Keep it new for each run, with its key readable only by you. |
 | `dev-env: runs: network-gateway-mk-leaf` | Makes a certificate for each host the Envoy gateway reads, signed by the run's CA | A certificate for a host the rules don't name, or for a wildcard or a CA, lets the gateway's holder intercept more than the rules say.  Keep it to the one host it's given (`{x:subject}`, `{x:san}`), a server certificate, not a CA. |
-| `dev-env: runs: network-gateway-post-start`, `docker: runs: exec-stdin` | Give the gateway what it needs once running: the seekrit gateway's secrets | They handle your secret values.  `exec-stdin` must pass them on standard input, without a TTY, and to the gateway's container only. |
+| `dev-env: runs: network-gateway-post-start`, `docker: runs: exec-stdin` | Give the gateway what it needs once running: the seekrit and Envoy gateways' secrets; `post-start` is set by the gateway variant | They handle your secret values.  `exec-stdin` must pass them on standard input, without a TTY, and to the gateway's container only. |
 | `dev-env: value-lists: network-gateway-ports`, `network-gateway-tls-ports` | The ports egress rules may use, and of those, where `https` rules (and their secrets) are allowed | Keep `network-gateway-ports` the same as the firewall's: a port the firewall drops gives a rule that fails, and opening a port in the firewall without listing it here leaves it unused.  A port in `network-gateway-tls-ports` lets the gateway read, and inject secrets into, traffic on it, so list only ports where the upstream speaks TLS.  Both are guarded. |
-| `dev-env: paths: docker-compose`, `firewall-router`, `network-gateway` | Which compose file and network containers to use | Replacing these replaces the network.  Recheck every property. |
+| `dev-env: paths: firewall-router`, `network-gateway` | The network containers; set by the firewall and gateway variants | Replacing these replaces the network.  Recheck every property. |
 | `dev-env: values: *-image` | Image names for the containers | An image from a registry rather than a local build means trusting whoever publishes it. |
-| `dev-env: values: mem-limit`, `cpus`, `pids-limit`, `logging-max-size` | Dev container resource limits | Removing them lets the container exhaust your host. |
 | `verification: host-commands`, `project-files`, `egress-hosts`, `value-lists: egress-refused-wildcards`, `path-lists: public-suffix-lists` | The checks on a configuration | They run at every pull and every run, so weakening them weakens every configuration at once, and strengthening them can stop a run that worked ([VER-6](verification-attack-vectors.md#ver-6-setup-changes-that-dont-ask-for-a-new-review), [VER-22](verification-attack-vectors.md#ver-22-checks-on-every-run-can-stop-a-run-that-used-to-work)). |
 | `verification: paths: store` | Where your configurations are kept | Keep it outside every project and its clone, private to you, and never mounted into a container ([VER-8](verification-attack-vectors.md#ver-8-the-store-itself)). |
 | `verification: values: review-notice-first-days`, `review-notice-every-days`, `review-warn-days`, `review-expire-days` | The review timers | Turning the notice off, or lengthening it, lets a configuration outlive the reasons it was approved; the notice settings are guarded ([VER-20](verification-attack-vectors.md#ver-20-trust-doesnt-expire)). |
@@ -58,30 +62,45 @@ These keys from [`dist-files/setup.yaml`](../../dist-files/setup.yaml) carry the
 
 ## The compose file
 
-[`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml) is where the network properties are actually wired up.  `scoter run` copies it into the environment's resources directory and fills it in from a generated `.env` file.  Some of those values come from the project's `dev-env.yaml`; see [dev container attack vectors](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file).
+`scoter run` assembles the compose file for each run, into the environment's resources directory (`docker-compose.json`), from three kinds of file, each checked against the one below it.  `scoter compose show` shows what it assembles, and `scoter compose check` its findings.
 
-| Setting | Property |
-| --- | --- |
-| `isolated` network is `internal: true` | N1: no route out from the isolated network |
-| `dev` is attached only to `isolated` | N1 |
-| `firewall` is on both networks, with the alias `gateway` on `isolated` | N1, N2: the only bridge between the two networks |
-| `gateway` uses `network_mode: service:firewall` | N4: every gateway connection passes the firewall's rules |
-| `cap_drop: [ALL]` everywhere; `cap_add: [NET_ADMIN]` only on `firewall` | N4: only the firewall can change network rules |
-| `no-new-privileges` everywhere | Programs can't raise their own privileges |
-| Firewall health check, and `gateway` waits for `service_healthy` | N6: the proxy starts only once the rules are loaded |
-| No `ports:` on any service | N5 |
-| Setup directory mounted read-only, gateway configuration not mounted in the dev container | N2: the container can't change its own allowed hosts |
-| The run's CA: the certificate mounted read-only in `dev`, the key only in a gateway that reads TLS | Only that gateway can sign certificates the dev container trusts ([SQUID-3](network-gateway-squid-attack-vectors.md#squid-3-the-runs-ca-with-a-gateway-that-doesnt-use-it), [SEEKRIT-3](network-gateway-seekrit-attack-vectors.md#seekrit-3-the-interception-ca)) |
-| A tmpfs at the gateway's `/run/seekrit` | The seekrit gateway's secrets arrive through a socket there, never a file ([SEEKRIT-2](network-gateway-seekrit-attack-vectors.md#seekrit-2-secrets-in-the-gateways-memory-and-their-delivery)) |
-| No fixed subnet on `isolated` | N7: each environment gets its own subnet |
-| Process, memory, CPU and log limits | Contained resource use |
+* **The frame**, [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml), installed as `${scoter:distribution-dir}/defaults/frame.yaml`.  It's the skeleton: the three services, how they're wired, the defences every one of them keeps, and the run's own values (`${run:NAME}`, which `scoter run` fills in; every other `$` is written as `$$`, so compose reads it as text).  It also holds the **rules** for what each role's variant may change.  The frame is part of the installation: it's never read from your setup directory or chosen per project.  Edit it there, if you must, and recheck every property below.
+* **A variant for each role** (`firewall`, `gateway`, `dev`), chosen by `dev-env: role-variants` and found as `ROLE/NAME.yaml` on `dev-env: path-lists: compose-search`.  It fills in its service (limits, health check, tmpfs), within the frame's rules for its role, and says with its own `rules` what features and per-project settings may change on top of it, within the frame's.  The firewall and gateway variants also carry their container's settings (`setup:`), which no setup file can set too.
+* **Features** (`features/NAME.yaml`), such as a GPU, change the `dev` service within the `dev` variant's rules.  A feature can declare a `risk-level` of its own, which raises the level of everything it changes.
+* **A configuration's settings file** (`settings.yaml`, [yours, kept with the configuration](../contributors/user-owned-project-files.md#the-settings-file)) can choose another variant for a role (`roles`), name features, and set the `dev` service's limits, environment and tmpfs mounts, last, within the `dev` variant's rules.  It's never the project's: only `scoter unlock` and `scoter lock` change it, and the review shows it with the findings it makes.  Below its marker line, seeding writes the project's suggestions (`container: runtime`), which are only typed values and the names of features.  Each suggestion is applied on its own, before your own values and within the same rules.  Your values and `declined` override them, and a suggestion outside the rules is skipped and reported ([DEV-17](dev-container-attack-vectors.md#dev-17-the-project-suggests-runtime-options)).
+
+A rule names a dotted path in a service and what may be done there: `set` a value, `add` items or entries, or `drop` them, each with the kind of value allowed (a range, a list of choices, text, a container path, an environment map checked name by name, or anything).  Anything no rule grants is refused, and the assembly stops.  A rule may carry a **risk**, an id and a level from 0.0 (none) to 10.0 (blocked), read like a CVSS score: using it is a finding.  A variant's rules can only narrow the frame's, and can raise a level but never lower it.
+
+**Findings and the policy.**  Each change on a risky path is a finding, at the highest of the frame rule's level, the variant rule's, and a feature's own.  An environment variable's level comes from its name: the gateway's proxy and CA variables, and every `SCOTER_*` name, are blocked; `LD_PRELOAD` and its kind are 6.0.  After assembly, a fixed check (the *frame check*) looks for the network properties below in the result, so an edited frame can't quietly lose them; anything it finds is a finding at 9.5.  `dev-env: values: policy-mode` (or `--policy-mode`) says what a run does with findings: `warn` logs them and runs, `prompt` asks (Enter, or no terminal, stops), `stop` refuses.  Ids in `dev-env: value-lists: accepted-risks` pass, and, for one configuration's runs, those in its settings file's `accepted-risks`; a finding at 10.0 never does.
+
+**Testing a change to the shipped files.**  [`test_compose_dist.py`](../../py/tests/test_compose_dist.py) assembles each shipped gateway with each container engine, and compares the result with its golden file in [`py/tests/fixtures/compose`](../../py/tests/fixtures/compose/).  After an intended change to the frame or a variant, write those files again with `SCOTER_UPDATE_FIXTURES=1`, and review their difference as you would the change itself.  The default (Squid, Podman) is also compared with the compose file from before the frame and variants, which is never rewritten.  Each gateway's own tmpfs is the one intended difference.
+
+**Copies.**  `scoter compose copy ROLE/NAME` copies a variant or feature into your own compose directory, with the original beside it as `NAME.yaml.base`.  Your copy is used in its place from then on.  When the original changes (a Surf Scoter update, say), every run warns that your copy is stale, and `scoter compose diff ROLE/NAME` shows both sides' changes.  `scoter user-setup` lists each copy you've changed, and each file of your own.
+
+The frame and the distribution's variants wire up these properties:
+
+| Setting | Where | Property |
+| --- | --- | --- |
+| `isolated` network is `internal: true` | frame (checked) | N1: no route out from the isolated network |
+| `dev` is attached only to `isolated` | frame (checked) | N1 |
+| `firewall` is on both networks, with the alias `gateway` on `isolated` | frame | N1, N2: the only bridge between the two networks |
+| `gateway` uses `network_mode: service:firewall` | frame (checked) | N4: every gateway connection passes the firewall's rules |
+| `cap_drop: [ALL]` everywhere; `cap_add: [NET_ADMIN]` only on `firewall` | frame (checked), firewall variant | N4: only the firewall can change network rules |
+| `no-new-privileges` everywhere | frame (checked) | Programs can't raise their own privileges |
+| Firewall health check, and `gateway` waits for `service_healthy` | firewall variant (the frame `requires` it), frame | N6: the proxy starts only once the rules are loaded |
+| No `ports:`, `privileged`, host namespaces or runtime socket on any service | frame (checked) | N5 |
+| Setup directory mounted read-only, gateway configuration not mounted in the dev container | frame | N2: the container can't change its own allowed hosts |
+| The run's CA: the certificate mounted read-only in `dev`, the key only in a gateway that reads TLS | frame | Only that gateway can sign certificates the dev container trusts ([SQUID-3](network-gateway-squid-attack-vectors.md#squid-3-the-runs-ca-with-a-gateway-that-doesnt-use-it), [SEEKRIT-3](network-gateway-seekrit-attack-vectors.md#seekrit-3-the-interception-ca)) |
+| A tmpfs at the gateway's `/run/seekrit` (seekrit) or `/run/envoy` (Envoy) | gateway variant | The gateway's secrets arrive through a socket there, never a file ([SEEKRIT-2](network-gateway-seekrit-attack-vectors.md#seekrit-2-secrets-in-the-gateways-memory-and-their-delivery)) |
+| No fixed subnet on `isolated` | frame | N7: each environment gets its own subnet |
+| Process, memory, CPU and log limits | each variant | Contained resource use |
 
 Some settings have caveats:
 
-* `userns_mode: keep-id` works only with Podman, and Docker users must remove it.  With rootful Docker, container uid 1000 is host uid 1000, which may belong to a different user than you.  With rootless Docker, container root maps to you.  Either way, the ownership of the clone's files changes.
+* `userns_mode: keep-id` is the frame's Podman option (`dev-env: values: container-engine: podman`).  With rootful Docker, container uid 1000 is host uid 1000, which may belong to a different user than you.  With rootless Docker, container root maps to you.  Either way, the ownership of the clone's files changes.
 * The proxy variables in `environment` are a convenience.  The protection comes from `internal: true`.
 
-**Never add** any of these to a service: `privileged: true`, a mount of the container runtime's socket, `network_mode: host`, `pid: host`, `devices`, extra networks on `dev`, published `ports`, additional `cap_add` on `dev` or `gateway`, or `security_opt` entries that turn off seccomp or AppArmor.
+The distribution's frame grants these with a risk: host mounts (`volumes`, 5.0), extra `security_opt` entries (5.0) and devices (`devices`, `deploy.resources.reservations.devices`, 8.0).  It grants no rule for `privileged`, extra networks, `ports`, `network_mode`, host namespaces, or `cap_add` on `dev` or `gateway`, so no variant or feature can add them.
 
 
 ## The firewall container
@@ -115,7 +134,7 @@ When changing it, keep these properties:
 
 ## The gateway container
 
-The setup chooses the gateway: `dev-env: paths: network-gateway`, `values: network-gateway-image`, `network-gateway-name`, `network-gateway-config-mount` and `network-gateway-reads-tls`, and `runs: network-gateway-write-config` and `network-gateway-post-start`, together.  The distribution's [`setup.yaml`](../../dist-files/setup.yaml) has Squid's, and the seekrit and Envoy gateways' to copy into your setup.  Either way, the setup's `dev-env: value-lists: network-gateway-ports` must match the ports the firewall lets out.
+The gateway variant (`dev-env: role-variants: gateway`) chooses the gateway, and carries its settings together: `dev-env: paths: network-gateway`, `values: network-gateway-image`, `network-gateway-name`, `network-gateway-config-mount` and `network-gateway-reads-tls`, and `runs: network-gateway-write-config` and `network-gateway-post-start`.  No setup file can set them too.  The distribution has [`squid`](../../dist-files/defaults/gateway/squid.yaml) (the default), [`seekrit`](../../dist-files/defaults/gateway/seekrit.yaml) and [`envoy`](../../dist-files/defaults/gateway/envoy.yaml).  Either way, the setup's `dev-env: value-lists: network-gateway-ports` must match the ports the firewall lets out.
 
 ### Gateway: Squid
 
@@ -193,7 +212,7 @@ Its own weak points are on the [Envoy gateway attack vectors](network-gateway-en
 
 ## What this doesn't protect
 
-**Settings are trusted completely.**  Nothing checks that a replacement compose file, firewall or gateway keeps the required properties.  If you change them, test them; see the checklist below.
+**Settings are mostly trusted.**  The frame check catches an assembled compose file that loses the isolation properties above, but nothing checks that a replacement firewall or gateway container, or the programs a variant names, keeps the required properties.  If you change them, test them; see the checklist below.
 
 **Default images aren't pinned.**  `alpine:3` is a tag, not a digest, so a rebuild can pick up a different base.
 

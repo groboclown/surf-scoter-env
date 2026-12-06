@@ -94,26 +94,11 @@ status_of() {
 }
 
 it_say "the user's setup chooses the seekrit gateway"
+# The gateway variant carries the gateway's settings; added to the
+# `dev-env` section lib.sh writes last.
 cat >> "${SURF_SCOTER_HOME}/setup.yaml" <<'EOF'
-dev-env:
-    paths:
-        network-gateway: ${scoter:distribution-dir}/containers/network-gateway-seekrit
-    values:
-        network-gateway-image: ${dev-env-image-prefix}network-gateway-seekrit
-        network-gateway-name: seekrit
-        network-gateway-config-mount: /user-space/gateway/seekrit-proxy.toml
-        network-gateway-reads-tls: 'yes'
-    runs:
-        network-gateway-write-config:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_seekrit.py
-            - '{x:universal}'
-            - '{x:output}'
-        network-gateway-post-start:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_postrun_seekrit.py
-            - '{x:universal}'
-            - '{x:gateway-container}'
+    role-variants:
+        gateway: seekrit
 EOF
 
 it_say "user setup"
@@ -141,6 +126,10 @@ resources=$( running_field resources_dir )
 
 it_say "the gateway was given its CA, and the secret, once"
 "${tool}" exec "${host}-ng" /seekrit-proxy --version > /dev/null || it_fail "the gateway isn't seekrit-proxy"
+# The seekrit image has no `stat`: ask the container tool how it mounted it.
+"${tool}" inspect -f '{{json .HostConfig.Tmpfs}}' "${host}-ng" \
+    | grep -q '"/run/seekrit":"mode=1777,' \
+    || it_fail "the gateway's socket directory isn't sticky and open"
 [ "$( stat -c %a "${resources}/ca/gateway-ca-key.pem" )" = 644 ] \
     || it_fail "the gateway can't read its CA's key"
 

@@ -18,11 +18,12 @@ This analysis starts from one assumption: **anything inside the dev container ma
 | --- | --- | --- |
 | `dev-env.yaml` values | The project | `parse` and `text_field` in [`dev_env.rs`](../../rust/host/config/src/config/dev_env.rs); `_write_compose_env_file` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `write_host` in [`ssh_hosts.py`](../../py/src/dist_bin/surf_scoter_lib/ssh_hosts.py); [`ssh_config.py`](../../py/src/dist_bin/surf_scoter_lib/ssh_config.py) |
 | `Dockerfile`, build context, parent directories and their tags | The project, as pulled into your configuration | `_build_containers` in [`main_run.py`](../../py/src/dist_bin/main_run.py); [`run_config.py`](../../py/src/dist_bin/surf_scoter_lib/run_config.py); `docker: runs: build` in [`setup.yaml`](../../dist-files/setup.yaml) |
-| Image contents (`USER`, `/etc/group`, binaries) | The project | [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml), which doesn't override them |
+| Image contents (`USER`, `/etc/group`, binaries) | The project | [`frame.yaml`](../../dist-files/defaults/frame.yaml), which doesn't override them |
 | The project clone's files, including permission bits | Code in the container | The host file system, and whatever later reads it |
 | The persistent store | Code in the container | The dev container's start-up script, such as the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh) |
 | Processes and files inside the container | Code in the container | The [runtime constraints](dev-container.md#runtime-constraints) |
 | The IDE's remote session | Code in the container (server side) | The IDE |
+| `container: runtime` suggestions (limits, environment, tmpfs, features) | The project, as merged into your settings file | `check_runtime` in [`settings_file.rs`](../../rust/host/config/src/config/settings_file.rs); [`suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py); `apply_suggestions` in [`compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py) |
 
 
 ## Summary
@@ -30,7 +31,7 @@ This analysis starts from one assumption: **anything inside the dev container ma
 | ID | Vector | Severity | Status |
 | --- | --- | --- | --- |
 | [DEV-1](#dev-1-user-is-written-into-the-ssh-configuration) | `user` is written into the SSH configuration | Critical | Mitigated |
-| [DEV-2](#dev-2-mount-points-are-written-into-the-compose-env-file) | Mount points are written into the compose `.env` file | Critical | Mitigated |
+| [DEV-2](#dev-2-mount-points-are-written-into-the-compose-file) | Mount points are written into the compose file | Critical | Mitigated |
 | [DEV-3](#dev-3-image-builds-run-outside-the-isolation) | Image builds run outside the isolation | High | Open |
 | [DEV-4](#dev-4-host-ids-under-rootful-docker) | Host ids under rootful Docker | High | Open |
 | [DEV-5](#dev-5-the-ide-session-as-a-channel-to-the-host) | The IDE session as a channel to the host | High | Unverified |
@@ -45,6 +46,7 @@ This analysis starts from one assumption: **anything inside the dev container ma
 | [DEV-14](#dev-14-unbounded-writable-storage) | Unbounded writable storage | Low | Open |
 | [DEV-15](#dev-15-the-project-chooses-shared-image-tags) | The project chooses shared image tags | Medium | Open |
 | [DEV-16](#dev-16-the-persistent-store-outlives-the-session) | The persistent store outlives the session | Medium | Open |
+| [DEV-17](#dev-17-the-project-suggests-runtime-options) | The project suggests runtime options | Medium | Mitigated |
 
 
 ## Background: how container ids reach the host
@@ -75,23 +77,24 @@ DEV-4, DEV-7, DEV-10 and DEV-11 follow from this.  The recommended way of bringi
 
 **When changing this code:** validate every value written to the SSH configuration against a strict pattern, and escape it as well.  The [open questions](#open-design-questions) propose splitting `user`.
 
-### DEV-2: Mount points are written into the compose `.env` file
+### DEV-2: Mount points are written into the compose file
 
 **Severity:** Critical.  **Status:** Mitigated.
-**Where:** `container_path_problem` and `mounts_overlap` in [`dev_env.rs`](../../rust/host/config/src/config/dev_env.rs); `parse_container` in [`project.rs`](../../rust/host/config/src/config/project.rs); `_write_compose_env_file` and `env_line` in [`main_run.py`](../../py/src/dist_bin/main_run.py); the `volumes` in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** `container_path_problem` and `mounts_overlap` in [`dev_env.rs`](../../rust/host/config/src/config/dev_env.rs); `parse_container` in [`project.rs`](../../rust/host/config/src/config/project.rs); `run_values` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `render` in [`compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py); the `volumes` in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
-The mount points (`mounts: project-clone`, `persistent-store` and `setup`, and the project file's `container: mounts: project-clone`) go into the compose `.env` file.  They used to go in unescaped, with only a leading `/` checked.  A newline added a line, and compose takes the last value for a repeated name (confirmed with podman-compose 1.6.0), so `"/workspace\nWORKSPACE_HOST=/home/you"` mounted the developer's home directory into the container, read-write.
+The mount points (`mounts: project-clone`, `persistent-store` and `setup`, and the project file's `container: mounts: project-clone`) go into the compose file.  They used to go into a compose `.env` file, unescaped, with only a leading `/` checked.  A newline added a line, and compose takes the last value for a repeated name (confirmed with podman-compose 1.6.0), so `"/workspace\nWORKSPACE_HOST=/home/you"` mounted the developer's home directory into the container, read-write.
 
 Now:
 
 * the generator refuses a mount point, or `broker-bin`, that isn't a plain container path: `/`-separated names of ASCII letters, digits, `.`, `_` and `-`, without `.` or `..` names, a trailing `/` or more than 255 characters, and not `/`.  No newline, quote, `$`, `#`, `:`, `,` or space gets through;
 * the mount points must differ, and none may be inside another;
-* `scoter run` checks the mount points again where it writes them, single-quotes every `.env` value, and refuses any value with a control character, a `'`, or the escapes python-dotenv decodes inside single quotes;
+* `scoter run` checks the mount points again where it writes them (`run_values`), and refuses any run value with a control character;
+* there's no `.env` file: `scoter run` writes the compose file itself, as JSON, with each value in place, and every `$` written as `$$`, so compose interpolates nothing;
 * the compose file uses the long form of `volumes`, so a value can't add mount options even if one got through.
 
 The pull's review shows the mount points ([VER-3](verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts)), and a value that would inject anything is refused before there's anything to review.
 
-**Red team:** try every character the generator lets through, in each mount point and in `broker-bin`, against both podman-compose and Docker Compose.  Look for any other value from `dev-env.yaml` or the project file that reaches the `.env` file, the compose file, or a command line.
+**Red team:** try every character the generator lets through, in each mount point and in `broker-bin`, against both podman-compose and Docker Compose.  Look for any other value from `dev-env.yaml` or the project file that reaches the compose file or a command line.
 
 **When changing this code:** any new value that flows from `dev-env.yaml` or the project file into a host-side file needs the same strict check, in the generator and where it's written.
 
@@ -111,7 +114,7 @@ What gets built is narrower than it was.  The project's containers and their par
 ### DEV-4: Host ids under rootful Docker
 
 **Severity:** High.  **Status:** Open.
-**Where:** [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml) (no `user:`, no `group_add`); the image's `USER` and `/etc/group`; see [background](#background-how-container-ids-reach-the-host).
+**Where:** [`frame.yaml`](../../dist-files/defaults/frame.yaml) (no `user:`, no `group_add`); the image's `USER` and `/etc/group`; see [background](#background-how-container-ids-reach-the-host).
 
 Without a user namespace, container ids are host ids.  A container running as root (see DEV-6) can leave a setuid-root program in the project clone.  A container whose user belongs to a group whose number matches a privileged host group (`docker`, `disk`, `adm`, `shadow`) can leave a setgid program for that group.  Anyone who runs either on the host gains those privileges: `docker` or root means the whole host.  The project can't see the host's group numbers, but common ones are easy to guess.
 
@@ -135,7 +138,7 @@ The distribution's container keeps the IDE server (`~/.vscode-server`) in the pe
 ### DEV-6: The image chooses the container user
 
 **Severity:** Medium.  **Status:** Open.
-**Where:** [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml), which sets no `user:`; the project's `Dockerfile`.
+**Where:** [`frame.yaml`](../../dist-files/defaults/frame.yaml), which sets no `user:`; the project's `Dockerfile`.
 
 A project `Dockerfile` that ends with `USER root` runs the container as root.  Dropped capabilities and `no-new-privileges` still apply, but root can change files the image meant to protect, such as the SSH server configuration, and makes DEV-4 worse.  The [project Dockerfile guide](../project-dockerfile.md) says the run forces an unprivileged user; it doesn't.
 
@@ -217,7 +220,7 @@ The start-up script used to link the bridge commands into `/usr/local/bin`, whic
 ### DEV-14: Unbounded writable storage
 
 **Severity:** Low.  **Status:** Open.
-**Where:** [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml) (no `read_only`, no size-limited `tmpfs`).
+**Where:** [`frame.yaml`](../../dist-files/defaults/frame.yaml) and the [`dev/default.yaml`](../../dist-files/defaults/dev/default.yaml) variant (no `read_only`, no size-limited `tmpfs`; both are rules a variant or feature can use).
 
 Code in the container can fill the disk that backs the container's writable layer, the project clone's disk, and the persistent store's volume, which outlives the session.
 
@@ -237,7 +240,7 @@ Each parent a `dev-env.yaml` builds is tagged with the `tag` the project gives, 
 ### DEV-16: The persistent store outlives the session
 
 **Severity:** Medium.  **Status:** Open; narrowed for the distribution's container.
-**Where:** the `persistent-store` mount in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml); the dev container's start-up script, such as the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh) and [`persistent-store.txt`](../../containers/dev-env/persistent-store.txt).
+**Where:** the `persistent-store` mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml); the dev container's start-up script, such as the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh) and [`persistent-store.txt`](../../containers/dev-env/persistent-store.txt).
 
 Each dev container gets a persistent store: a container volume, mounted at its `mounts: persistent-store`, kept between runs so IDE settings, caches and shell history survive.  Whatever a session leaves there is there for the next one, through image rebuilds, `--clean-project-clone`, and removing and pulling the project's configuration again, until the store is removed (`--clean-persistent-store`, or `scoter cleanup --persistent-stores`).  What that means depends on how the container uses the store, and that's the container's choice, which comes with the project:
 
@@ -250,13 +253,40 @@ What's no longer a risk: the store isn't a host directory, so its contents, the 
 
 **When changing this code:** keep what the container runs, and its own configuration, out of the store, and refresh them from the image on every start.  Keep the default list to state and caches.  Consider showing what a project's container keeps in its store in the review.
 
+### DEV-17: The project suggests runtime options
+
+**Severity:** Medium.  **Status:** Mitigated.
+**Where:** `check_runtime` in [`settings_file.rs`](../../rust/host/config/src/config/settings_file.rs) and `parse_container` in [`project.rs`](../../rust/host/config/src/config/project.rs); [`suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py) and [`seed.py`](../../py/src/dist_bin/surf_scoter_lib/pull/seed.py); `apply_suggestions` in [`compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py); the runtime node in [`analyze.py`](../../py/src/dist_bin/surf_scoter_lib/pull/analyze.py).
+
+A project file's `container: runtime` suggests values for the `dev` service: the limits, `read-only-root`, environment variables, size-limited `tmpfs` mounts, and features, by the name they provide (`gpu`).  What reaches the compose file can widen the container's access:
+
+* **Features grant host resources.**  A suggested `gpu` maps to a feature that adds devices (the distribution's `gpu-nvidia` and `gpu-cdi`, at risk level 8.0).
+* **Environment variables change what programs load.**  `LD_PRELOAD` or a CA bundle variable could change how the container's own tools behave, or which certificates they trust.
+* **Limits and declined hardening weaken defences in depth.**  A large `pids-limit` or `shm-size` gives a runaway or hostile process more room, and declining `read-only-root` keeps the root file system writable.
+* **Merge fatigue.**  A project that changes its suggestions often trains the developer to approve each pull without reading it, as with any review.
+
+How it's held:
+
+* **Only typed values come from a project.**  The generator checks every value's shape.  It refuses any key but the settings file's own, so there's no raw compose, no devices, capabilities, mounts or ports, and no choice of variant.  It also refuses a `$` in any text.
+* **Suggestions never reach a run directly.**  Seeding writes them into your settings file, below its marker line, and the review shows the result. Only approval stores it.
+* **Features are only the installation's own.**  A suggested feature maps to a feature file on your `compose-search` path, and only when exactly one provides that name.  Otherwise it stays unmapped, and you choose.
+* **Each suggestion is checked on its own.**  At assembly, each one is checked against the `dev` variant's rules.  One outside them is refused and reported, and the rest still apply.  Its findings carry their risk level and name the suggestion, and the policy mode decides whether a run goes ahead.
+* **Your settings win.**  Your own values, and `declined`, override any suggestion.
+* **The review lists every suggestion.**  For each one it shows what became of it (applied, yours, declined, unmapped or refused) and how it changed since the last merge.
+
+**Red team:** suggest `environment: {LD_PRELOAD: /x.so}`, a feature name two features provide, and a `cpus` beyond the variant's range.  Check the review, and the compose file a run writes.  Try a `$` in a value, a key outside the schema (`devices`, `cap_add`), and a hand edit below the marker line.
+
+**When changing this code:** keep the project's schema typed and small: a new suggestion key needs a settings file key, a rule in the `dev` variant, and a row in the review.  Never let a suggestion choose a variant, add a feature file, or name a host path.  Keep each suggestion's application separate, so one refusal doesn't hide the others.
+
 
 ## Sensitive code
 
 * [`rust/host/config/src/config/dev_env.rs`](../../rust/host/config/src/config/dev_env.rs): validation of every `dev-env.yaml` value.
-* [`py/src/dist_bin/main_run.py`](../../py/src/dist_bin/main_run.py): everything written to `~/.ssh/config`, `known_hosts`, the `.env` file and the setup directory, and the image builds.
+* [`py/src/dist_bin/main_run.py`](../../py/src/dist_bin/main_run.py): everything written to `~/.ssh/config`, `known_hosts`, the compose file and the setup directory, and the image builds.
+* [`py/src/dist_bin/surf_scoter_lib/compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py): the compose file's assembly, its rules, its findings, the project's suggestions and the frame check.
+* [`py/src/dist_bin/surf_scoter_lib/suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py) and [`rust/host/config/src/config/settings_file.rs`](../../rust/host/config/src/config/settings_file.rs): the project's suggestions, how they're checked, and how they're written into your settings file.
 * [`py/src/dist_bin/surf_scoter_lib/ssh_config.py`](../../py/src/dist_bin/surf_scoter_lib/ssh_config.py): the SSH configuration writer.
-* [`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml): the `dev` service's user, capabilities, mounts and limits.
+* [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) (and the variants beside it): the `dev` service's user, capabilities, mounts and limits.
 * [`containers/dev-env/`](../../containers/dev-env/): the base image, start-up script (including what it keeps in the persistent store), `persistent-store.txt` and `sshd_config`.
 * [`py/src/dist_bin/surf_scoter_lib/run_config.py`](../../py/src/dist_bin/surf_scoter_lib/run_config.py): what the build is made from.
 

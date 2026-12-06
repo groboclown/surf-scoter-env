@@ -1,0 +1,160 @@
+# Integration tests: end-to-end runs of the `scoter` tools, from a pull to a
+# running environment (integration-tests/README.md).  As with validate.yml,
+# the Makefile stays the source of truth: this file installs what the tests
+# need, and calls `make`.
+#
+# - The tests that start no containers run in one job.
+# - Each test that builds the images and runs an environment has a job of its
+#   own, so one failure doesn't hide the others; each builds the images again.
+#
+# Run it by hand (workflow_dispatch) to choose the container tool.  Podman is
+# the default: rootless, with `keep-id`, it maps the runner's user to the dev
+# container's, so the container can write the project's clone.
+name: Integration
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      container-tool:
+        description: "The container tool the tests drive."
+        required: false
+        default: podman
+        type: choice
+        options: [podman, docker]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  IT_CONTAINER_TOOL: ${{ inputs.container-tool || 'podman' }}
+
+jobs:
+  # The tests whose container tool is a stand-in: no images, no network.
+  local:
+    name: Integration (no containers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch)
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (v2)
+        with:
+          workspaces: |
+            rust/host -> target
+
+      - name: Use the system Python
+        # Not actions/setup-python: its Python is under /opt/hostedtoolcache,
+        # which anyone can write to, so the setup's checks rightly refuse it
+        # as `python: programs: exec`.  The image's own is root's.
+        run: |
+          [ "$( command -v python3 )" = /usr/bin/python3 ] \
+            || { echo "::error::python3 is $( command -v python3 ), not /usr/bin/python3"; exit 1; }
+          python3 --version
+
+      - name: make integration-tests-local
+        run: make integration-tests-local
+
+      - name: Upload the failed tests' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-local-logs
+          # A failed test keeps its sandbox; only its logs are uploaded, not
+          # its keys or the checkout it links to.
+          path: /tmp/surf-scoter-it-*/*.log
+          if-no-files-found: ignore
+
+  # The tests that build the images and run an environment.
+  containers:
+    name: Integration (${{ matrix.test }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - 03-run-and-kill
+          - 07-seekrit-gateway
+          - 08-envoy-gateway
+          - 09-envoy-secrets
+          - 10-compose-settings
+    steps:
+      - name: Free disk space
+        # The dev-env image compiles the broker; the gateways add their own.
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch)
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (v2)
+        with:
+          workspaces: |
+            rust/host -> target
+
+      - name: Use the system Python
+        # Not actions/setup-python: its Python is under /opt/hostedtoolcache,
+        # which anyone can write to, so the setup's checks rightly refuse it
+        # as `python: programs: exec`.  The image's own is root's.
+        run: |
+          [ "$( command -v python3 )" = /usr/bin/python3 ] \
+            || { echo "::error::python3 is $( command -v python3 ), not /usr/bin/python3"; exit 1; }
+          python3 --version
+
+      - name: Install podman-compose (Podman)
+        # `podman compose` runs an external provider.  Left to choose, Podman
+        # takes Docker's `docker-compose` plugin (in the image), which needs
+        # Podman's API socket; podman-compose needs none, and is what the
+        # tests are run with elsewhere.  pipx (in the image) keeps it in its
+        # own environment, on the PATH, and the user's containers.conf makes
+        # it the provider (the tests run the tool with this HOME).
+        if: env.IT_CONTAINER_TOOL == 'podman'
+        run: |
+          pipx install podman-compose
+          mkdir -p "${HOME}/.config/containers"
+          printf '[engine]\ncompose_providers = ["%s"]\n' "$( command -v podman-compose )" \
+            >> "${HOME}/.config/containers/containers.conf"
+          cat "${HOME}/.config/containers/containers.conf"
+
+      - name: Show the container tool
+        run: |
+          "${IT_CONTAINER_TOOL}" --version
+          "${IT_CONTAINER_TOOL}" compose version 2>&1 | tee "${RUNNER_TEMP}/compose-version"
+          if [ "${IT_CONTAINER_TOOL}" = podman ] && ! grep -q 'podman-compose' "${RUNNER_TEMP}/compose-version"; then
+            echo "::error::podman compose doesn't run podman-compose"
+            exit 1
+          fi
+
+      - name: make integration-test-${{ matrix.test }}
+        run: make "integration-test-${{ matrix.test }}"
+
+      - name: Upload the failed test's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ matrix.test }}-logs
+          path: /tmp/surf-scoter-it-*/*.log
+          if-no-files-found: ignore
+

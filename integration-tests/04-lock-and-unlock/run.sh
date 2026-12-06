@@ -2,8 +2,9 @@
 #SPDX:MIT
 # Edit a configuration: pull 02's sample project, unlock it, edit the copy
 # and run it (with the unlocked warning), throw the edits away with `scoter
-# lock --revert`, then unlock, edit and `scoter lock` for real.  Push the
-# result into the project, and review the configuration again.  No
+# lock --revert`, then unlock, edit (with a settings file choosing the Envoy
+# gateway and more CPUs) and `scoter lock` for real.  Push the result into
+# the project, and review the configuration again.  No
 # containers: the container tool is a stand-in that keeps what a build was
 # given, and fails it.
 . "$( dirname "$0" )/../common/lib.sh"
@@ -71,9 +72,16 @@ run_builds "${IT_SANDBOX}/run.log"
 it_expect_not "${built}/Dockerfile" "RUN echo tried"
 it_expect_not "${IT_SANDBOX}/run.log" "unlocked"
 
-it_say "unlocking, editing and locking"
+it_say "unlocking, editing and locking, with a settings file"
 unlock
 edit kept
+settings="$( dirname "${unlocked}" )/settings.yaml"
+it_expect "${settings}" "# roles:"
+cat > "${settings}" <<'YAML'
+# Mine, for this project.
+roles: {gateway: envoy}
+cpus: 2
+YAML
 it_approve lock
 [ ! -e "${unlocked}" ] || it_fail "the unlocked copy is still there after the lock"
 locked=$( scoter list -q )
@@ -81,20 +89,29 @@ locked=$( scoter list -q )
 [ "$( printf '%s\n' "${locked}" | wc -l )" -eq 1 ] || it_fail "the configuration unlocked from wasn't replaced"
 run_builds "${IT_SANDBOX}/run.log"
 it_expect "${built}/Dockerfile" "RUN echo kept"
+scoter compose show --full > "${IT_SANDBOX}/compose.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/compose.log" >&2; it_fail "compose show failed"; }
+it_expect "${IT_SANDBOX}/compose.log" "Configuration: \`default\`, in use"
+it_expect "${IT_SANDBOX}/compose.log" "gateway: envoy"
+it_expect "${IT_SANDBOX}/compose.log" '"cpus": 2'
 
 it_say "pushing it into the project"
 scoter push --yes > "${IT_SANDBOX}/push.log" 2>&1 || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the push failed"; }
 it_expect "${IT_SANDBOX}/push.log" "Wrote 1 file(s)"
 it_expect "${IT_PROJECT}/.surf-scoter.d/env/Dockerfile" "RUN echo kept"
 [ ! -e "${IT_PROJECT}/.surf-scoter.d/host.json" ] || it_fail "the host file was pushed"
+[ ! -e "${IT_PROJECT}/.surf-scoter.d/settings.yaml" ] || it_fail "the settings file was pushed"
 git -C "${IT_PROJECT}" status --porcelain > "${IT_SANDBOX}/status"
 it_expect "${IT_SANDBOX}/status" " M .surf-scoter.d/env/Dockerfile"
 # The developer's own push isn't a change in the project.
 run_builds "${IT_SANDBOX}/run.log"
 it_expect_not "${IT_SANDBOX}/run.log" "changed since your last pull"
 
-it_say "reviewing it again"
+it_say "reviewing it again: the settings file is kept"
 it_approve review
 [ "$( scoter list -q | wc -l )" -eq 1 ] || it_fail "the reviewed configuration wasn't replaced"
+scoter compose show > "${IT_SANDBOX}/compose.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/compose.log" >&2; it_fail "compose show failed"; }
+it_expect "${IT_SANDBOX}/compose.log" "gateway: envoy"
 
 it_pass

@@ -1,0 +1,49 @@
+# The dev container's limits, and what features and your per-project
+# settings may change in it.
+role: dev
+frame: 1
+description: The standard dev container
+service:
+  pids_limit: 4096     # stops fork bombs
+  mem_limit: 8g        # mem + cpu limit: set to taste.
+  memswap_limit: 8g    # same as mem_limit, so no extra swap on top of it.
+  cpus: 4
+  logging:
+    options:
+      max-size: 10m    # container logs otherwise grow without bound.
+rules:
+  cpus: {set: {range: [1, 16]}}
+  mem_limit: {set: {range: [1g, 32g]}}
+  memswap_limit: {set: {range: [1g, 32g]}}
+  pids_limit: {set: {range: [256, 65536]}}
+  shm_size: {set: {range: [64m, 8g]}}
+  read_only: {set: {enum: [true]}}
+  environment:
+    add:
+      environment:
+        names: env
+        values: text
+        blocked:
+          - HTTP_PROXY
+          - HTTPS_PROXY
+          - http_proxy
+          - https_proxy
+          - NO_PROXY
+          - no_proxy
+          - ALL_PROXY
+          - all_proxy
+          - "SCOTER_*"
+          - NODE_EXTRA_CA_CERTS
+          - SSL_CERT_FILE
+          - SSL_CERT_DIR
+          - REQUESTS_CA_BUNDLE
+          - CURL_CA_BUNDLE
+          - GIT_SSL_CAINFO
+          - GIT_SSL_NO_VERIFY
+          - NODE_TLS_REJECT_UNAUTHORIZED
+        risk:
+          6.0: [LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT]
+        unlisted: 2.0
+  tmpfs: {add: any}
+  devices: {add: any, risk: {id: devices, level: 8.0}}
+  deploy.resources.reservations.devices: {add: any, risk: {id: devices, level: 8.0}}

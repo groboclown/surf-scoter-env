@@ -24,7 +24,7 @@ This document describes what the container is made of and how it's run.  [Dev co
 | The project clone | The container itself | Everything in it, including `.git` |
 | The persistent store | The container itself | What the container keeps between runs; see [DEV-16](dev-container-attack-vectors.md#dev-16-the-persistent-store-outlives-the-session) |
 
-The split matters.  The project can change anything *inside* the image, but it can't add capabilities, networks, ports or mounts.  Those come from the compose file, which the project doesn't supply.  The protections that hold up against a hostile project are the ones outside the image: the [network](network.md), the [mounts](files.md), the [host bridge's checks](host-bridge.md), and your settings.
+The split matters.  The project can change anything *inside* the image, but it can't add capabilities, networks, ports or mounts.  Those come from the compose file, which the project doesn't supply.  A project can only *suggest* typed values for the `dev` service (`container: runtime`: limits, environment variables, size-limited `tmpfs` mounts, and features by the name they provide).  Those reach the compose file only after you review them into your settings file, each within the `dev` variant's rules.  A suggested feature can grant devices, such as a GPU, but only through one of your installation's feature files, at its risk level, and under your policy mode ([DEV-17](dev-container-attack-vectors.md#dev-17-the-project-suggests-runtime-options)).  The protections that hold up against a hostile project are the ones outside the image: the [network](network.md), the [mounts](files.md), the [host bridge's checks](host-bridge.md), and your settings.
 
 
 ## The base image
@@ -51,7 +51,7 @@ A build is not an environment run.  `RUN` steps execute in the builder with its 
 
 ## Runtime constraints
 
-The default [compose file](../../dist-files/defaults/docker-compose.yaml) runs the dev container with:
+The default [compose frame](../../dist-files/defaults/frame.yaml) and [`dev` variant](../../dist-files/defaults/dev/default.yaml) run the dev container with:
 
 | Setting | Effect |
 | --- | --- |
@@ -66,7 +66,7 @@ The default [compose file](../../dist-files/defaults/docker-compose.yaml) runs t
 | Mounts in the long form | No value can add mount options |
 | Setup mount, read-only | Keys and lists the container mustn't change |
 
-The compose file does **not** set a read-only root file system, size limits on writable storage, a `user:`, or custom seccomp or AppArmor profiles.  The runtime's default profiles apply.  The container never gets the container runtime's socket, your home directory, or any published port.
+A variant or feature can add only what the frame's rules for `dev` grant, and a risky grant (a host mount, a device) is a finding the run's policy decides on; see [the compose file](settings.md#the-compose-file).  The compose file does **not** set a read-only root file system, size limits on writable storage, a `user:`, or custom seccomp or AppArmor profiles.  The runtime's default profiles apply.  The container never gets the container runtime's socket, your home directory, or any published port.
 
 
 ## Ways in
@@ -100,9 +100,9 @@ The project's [`dev-env.yaml`](../project-dockerfile.md#the-dev-envyaml-file) te
 | Value | Checked for | Used in |
 | --- | --- | --- |
 | `user` | A plain user name: a letter or `_`, then letters, digits, `.`, `_` or `-`, at most 32 | Your `~/.ssh/config` (`User` line) |
-| `mounts: project-clone`, `persistent-store`, `setup` (and the project file's `container: mounts: project-clone`) | A plain container path: `/`-separated names of ASCII letters, digits, `.`, `_` and `-`; none at, or inside, another | The compose `.env` file, single-quoted |
+| `mounts: project-clone`, `persistent-store`, `setup` (and the project file's `container: mounts: project-clone`) | A plain container path: `/`-separated names of ASCII letters, digits, `.`, `_` and `-`; none at, or inside, another | The compose file (JSON, with `$` written as `$$`) |
 | `broker-bin` | A plain container path, as the mounts | The command that starts the broker inside the container |
-| `sshd-port` | A port number | The compose `.env` file and `~/.ssh/config` |
+| `sshd-port` | A port number | The compose file and `~/.ssh/config` |
 | `sshd-port-env` | A valid environment variable name | The compose file, as a variable in the container |
 
 `dev-container: NAME` in the project configuration searches the project's directories before the installation's, so a project can supply its own `dev-env`.

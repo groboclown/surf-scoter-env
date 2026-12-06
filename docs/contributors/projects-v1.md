@@ -229,7 +229,7 @@ The accepted file lives in the developer's configuration directory (`$XDG_CONFIG
 * the host commands: the handshake name, the absolute executable path, `args`, `env`, `cwd` and the path rules;
 * the top-level `env`;
 * the VCS settings, including the `file` VCS patterns;
-* the fingerprint of the `.surf-scoter.d` directory, including the container directory, which covers `dev-env.yaml`'s mounts ([DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file)) and `broker-bin`.
+* the fingerprint of the `.surf-scoter.d` directory, including the container directory, which covers `dev-env.yaml`'s mounts ([DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file)) and `broker-bin`.
 
 If any of these is still read live from the project, it's a way around the review.
 
@@ -1232,7 +1232,7 @@ Without `accepted-settings`, the run stops before building anything, and says ho
 
 Saying *why* (no acceptance for this project; the matching one expired; the files or the setup changed since) is left for later work.
 
-This holds for a project with no host commands and no egress rules too: its container files (`dev-env.yaml`'s mounts, [DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file), and the Dockerfiles) are part of what's reviewed.
+This holds for a project with no host commands and no egress rules too: its container files (`dev-env.yaml`'s mounts, [DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file), and the Dockerfiles) are part of what's reviewed.
 
 A blanket acceptance (step 8) has no snapshot to build from, so it still counts as no match; that stays a future task.
 

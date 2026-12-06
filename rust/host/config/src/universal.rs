@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value as Json};
 use yaml_serde::Value as Yaml;
 
+use crate::config::compose::{self, ComposeSources};
 use crate::config::egress;
 use crate::config::host_commands::{self, Combined};
 use crate::config::simple_checks::{EGRESS_HOSTS, PROJECT_FILES, SimpleCheck};
@@ -62,12 +63,20 @@ pub struct Universal {
     /// The host file `host-brokered` was built from: its `file`, and its
     /// `contents`; `null` without one.
     pub host_file: Option<Json>,
+    /// The configuration's settings file (`--settings-file`): its `file`, and
+    /// its `contents`; `null` without one.  Its `roles` are already in effect
+    /// (a `settings` file in `setup`); `compose.py` applies the rest.
+    pub settings_file: Option<Json>,
     /// The egress rules the gateway enforces: the configuration's, with the
     /// setup's gateway; `null` without a host file, so nothing gets out
     /// without a reviewed configuration.
     pub egress: Option<Json>,
     /// The dev container's `dev-env.yaml`.
     pub dev_container: Option<Json>,
+    /// What `scoter run` assembles the compose file from: the frame, the
+    /// chosen role variants and the features (`compose`); `null` when the
+    /// setup chooses no variants.
+    pub compose: Option<ComposeSources>,
     /// The system setup as read.
     pub setup: SetupRecord,
     /// A history of the runs' inputs.
@@ -146,6 +155,9 @@ pub struct UniversalSection {
     pub project_files: BTreeMap<String, SimpleCheck>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub egress_hosts: BTreeMap<String, SimpleCheck>,
+    /// The variant chosen for each compose role, by role.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_variants: BTreeMap<String, String>,
 }
 
 /// The problems with the `project-files` and `egress-hosts` checks' overrides,
@@ -236,6 +248,7 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
                         values: section.values.clone(),
                         project_files: section.project_files.clone(),
                         egress_hosts: section.egress_hosts.clone(),
+                        role_variants: section.role_variants.clone(),
                     },
                 );
                 sections.push(section);
@@ -271,6 +284,8 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
         .dev_container
         .as_ref()
         .map(|dev| yaml_to_json(&dev.env.raw, &dev.env_file(), "", &mut errors));
+
+    let compose = compose::load(system, &mut errors);
 
     if !errors.is_empty() {
         return Err(ConfigErrors(errors));
@@ -311,8 +326,10 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
         }),
         host_brokered,
         host_file: config.host_file.as_ref().map(|h| h.to_universal()),
+        settings_file: config.settings_file.as_ref().map(|s| s.to_universal()),
         egress,
         dev_container,
+        compose,
         setup: system.setup_record().clone(),
         loaded_from: system.loaded_from().clone(),
     })
@@ -454,7 +471,6 @@ mod tests {
     use crate::config::system::Env;
     use crate::config::testing::TempDir;
     use crate::config::{ConfigErrors, LoadOptions, load_all_with_env};
-    #[cfg(unix)]
     use std::path::PathBuf;
 
     const DEV_ENV: &str = "user: ubuntu\nmounts:\n  project-clone: /workspace\n  persistent-store: /store\n  setup: /setup\nbroker-bin: /usr/local/bin/scoter-container\nsshd-port: 22022\nextra:\n  ratio: 0.5\n  1: one\n";
@@ -561,6 +577,7 @@ mod tests {
                 values: BTreeMap::new(),
                 project_files: BTreeMap::new(),
                 egress_hosts: BTreeMap::new(),
+                role_variants: BTreeMap::new(),
             }
         };
         let ssh_config = p(&dir.join("proj/ssh/config"));
@@ -1518,6 +1535,109 @@ mod tests {
                 .to_string()
                 .contains("isn't an executable file any more")
         );
+    }
+
+    /// A project, its configuration's copy (`copy/`) and a distribution
+    /// with a frame, the Squid gateway (the default) and Envoy's.
+    fn settings_project(dir: &TempDir, settings: &str) -> (LoadOptions, Env, PathBuf) {
+        dir.write(
+            "proj/.surf-scoter.d/project.yaml",
+            "container:\n  dev-container-path: ./env\n",
+        );
+        dir.write("copy/env/Dockerfile", "FROM scratch\n");
+        dir.write("copy/env/dev-env.yaml", DEV_ENV);
+        dir.write(
+            "copy/project.yaml",
+            "container:\n  dev-container-path: ./env\n",
+        );
+        dir.write(
+            "dist/setup.yaml",
+            concat!(
+                "scoter:\n  values:\n    project-files-dir: .surf-scoter.d\n    project-file-name: project.yaml\n",
+                "dev-env:\n  role-variants:\n    gateway: squid\n",
+                "  path-lists:\n    compose-search: [\"${scoter:distribution-dir}/defaults\"]\n",
+            ),
+        );
+        dir.write(
+            "dist/defaults/frame.yaml",
+            "version: 1\ncompose: {services: {gateway: {}}}\nroles: {gateway: {}}\n",
+        );
+        for name in ["squid", "envoy"] {
+            dir.write(
+                &format!("dist/defaults/gateway/{name}.yaml"),
+                &format!("role: gateway\nframe: 1\nsetup:\n  dev-env:\n    values:\n      network-gateway-name: {name}\n"),
+            );
+        }
+        let file = dir.write("settings.yaml", settings);
+        let options = LoadOptions {
+            project_dir: Some(dir.join("proj")),
+            config_dir: Some(dir.join("copy")),
+            distribution_dir: Some(dir.join("dist")),
+            no_setup_search: true,
+            settings_file: Some(file.clone()),
+            ..LoadOptions::default()
+        };
+        (options, Env::default(), file)
+    }
+
+    #[test]
+    fn settings_file_in_universal() {
+        let dir = TempDir::new();
+        let (options, env, file) = settings_project(&dir, "roles: {gateway: envoy}\ncpus: 2\n");
+        let config = load_all_with_env(&options, env.clone()).unwrap();
+        let universal = build(&config).unwrap();
+        let settings = universal.settings_file.as_ref().unwrap();
+        assert_eq!(settings["file"], file.display().to_string());
+        assert_eq!(settings["contents"]["cpus"], 2);
+        // Its roles choose the gateway, whose settings follow.
+        let gateway = |u: &Universal| u.compose.as_ref().unwrap().variants["gateway"].name.clone();
+        assert_eq!(gateway(&universal), "envoy");
+        assert_eq!(
+            config
+                .system
+                .get("dev-env", "network-gateway-name")
+                .as_deref(),
+            Some("envoy")
+        );
+
+        // Carried over when the generator starts from it...
+        let suc = dir.write("suc.json", &to_json(&universal));
+        let carried = LoadOptions {
+            universal: Some(suc.clone()),
+            no_setup_search: true,
+            ..LoadOptions::default()
+        };
+        let again = build(&load_all_with_env(&carried, env.clone()).unwrap()).unwrap();
+        assert_eq!(again.settings_file, universal.settings_file);
+        assert_eq!(gateway(&again), "envoy");
+        let loaded = crate::config::load_universal_with_env(&suc, env.clone()).unwrap();
+        assert_eq!(loaded.settings_file, config.settings_file);
+
+        // ...but not to another configuration, which has none.
+        let other = LoadOptions {
+            settings_file: None,
+            universal: Some(suc),
+            ..options.clone()
+        };
+        let other = build(&load_all_with_env(&other, env.clone()).unwrap()).unwrap();
+        assert_eq!(other.settings_file, None);
+        assert_eq!(gateway(&other), "squid");
+
+        // A settings file needs its configuration, and must be right.
+        let alone = LoadOptions {
+            config_dir: None,
+            ..options.clone()
+        };
+        let errors = load_all_with_env(&alone, env.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(errors.contains("--settings-file needs"), "{errors}");
+        dir.write("settings.yaml", "roles: {gateway: nope}\n");
+        let errors = load_all_with_env(&options, env)
+            .and_then(|config| build(&config).map(|_| ()))
+            .unwrap_err()
+            .to_string();
+        assert!(errors.contains("nope"), "{errors}");
     }
 
     #[cfg(unix)]

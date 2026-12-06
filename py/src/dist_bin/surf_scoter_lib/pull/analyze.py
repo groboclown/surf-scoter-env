@@ -5,9 +5,9 @@
 changes nothing but its own record.  It snapshots the working directory,
 runs the generator and the checks on a staged copy of that snapshot (the
 bytes it names), and writes a report (`surf-scoter-pull-analysis-1`) for
-the reviewer.  It records only its id, the snapshot and the host file's
-hash, beside the working directory, so `changed` and `approve` can check
-against it.  It knows nothing of earlier analyses: comparing them is the
+the reviewer.  It records only its id, the snapshot and the host and
+settings files' hashes, beside the working directory, so `changed` and
+`approve` can check against it.  It knows nothing of earlier analyses: comparing them is the
 reviewer's (VER-28).
 
 Every finding has an `id` that stays the same while the issue does: a hash
@@ -29,7 +29,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import checks, host_file, jdata, review
+from .. import checks, compose, host_file, jdata, review, settings_file, suggestions
 from ..user_config import UserConfig
 from ..verified import configs, lookup, snapshot, store
 from ..verified.store import now_utc
@@ -52,6 +52,9 @@ class Inspection:
     files: snapshot.Snapshot
     host_hash: str
     host_contents: jdata.DictJsonData
+    # The settings file's text (None without one), and its hash.
+    settings: str | None
+    settings_hash: str
     staged: UserConfig
     resolved: list[checks.Resolved]
     report: checks.Report
@@ -59,6 +62,8 @@ class Inspection:
     build: snapshot.Snapshot
     # The container directories: relative to the configuration, or outside it.
     containers: list[jdata.JsonData]
+    # The dev environment it runs (`runtime`).
+    runtime: jdata.DictJsonData
 
 
 def inspect(
@@ -78,10 +83,12 @@ def inspect(
     limits = lookup.limits(config)
     files, host_hash = wd.snapshot(limits, file_name)
     host_contents = host_file.read(wd.host_file)
+    settings = wd.settings()
     programs = jdata.find_dict(host_contents, "programs") or {}
     with tempfile.TemporaryDirectory(dir=workdir.pull_root(config)) as tmp:
         staged = seed.stage(files, Path(tmp), limits)
-        staged_config = seed.generate_on(config, found, staged, Path(tmp) / "generator", generate)
+        settings_path = None if settings is None else settings_file.write(Path(tmp), settings)
+        staged_config = seed.generate_on(config, found, staged, Path(tmp) / "generator", generate, settings_path)
         seed.check_vcs(staged_config, found)
         resolved: list[checks.Resolved] = []
         for r in checks.resolve_programs(staged_config, path_env):
@@ -100,7 +107,77 @@ def inspect(
         build = snapshot.select_build(files, staged, file_name, lookup.container_dirs(staged_config), parsed)
         # The container directories, relative to the copy, while it's there.
         containers = _containers(staged_config, staged)
-    return Inspection(files, host_hash, host_contents, staged_config, resolved, report, build, containers)
+    return Inspection(
+        files, host_hash, host_contents, settings, settings_file.digest(settings), staged_config, resolved, report,
+        build, containers, runtime(staged_config, settings, wd.provenance.settings_before),
+    )
+
+
+def runtime(staged: UserConfig, settings: str | None, before: str | None = None) -> jdata.DictJsonData:
+    """The dev environment the configuration runs: the variants, features and findings, with its settings.
+
+    The compose file is assembled as a run would, so a setting outside the
+    variants' rules is an error here, which refuses approval.  Each project
+    suggestion says what became of it, and how it differs from the
+    suggestions in `before` (the settings file before seeding).
+    """
+    contents = settings_file.contents(staged)
+    roles = contents.get("roles") if isinstance(contents.get("roles"), dict) else {}
+    out: jdata.DictJsonData = {
+        "settings": settings is not None,
+        "settings-lines": [] if settings is None else [_text(line) for line in settings.splitlines()],
+        "settings-changed": settings != before,
+        "roles": {str(r): _text(str(v)) for r, v in sorted(roles.items())},
+        "variants": {}, "features": [], "findings": [], "errors": [],
+        "suggestions": [], "withdrawn": [], "notes": [],
+    }
+    for role, name in sorted(roles.items()):
+        out["notes"].append(_text(f"Your settings file chooses the `{role}` variant `{name}`, not the setup's."))
+    if staged.raw("compose") is None:
+        return out
+    try:
+        assembly = compose.assemble(staged)
+    except compose.ComposeErr as err:
+        out["errors"] = [_text(str(err))]
+        return out
+    out["variants"] = dict(assembly.variants)
+    out["features"] = list(assembly.features)
+    out["findings"] = [_text(str(f)) for f in assembly.findings]
+    previous = {i.key: i for i in settings_file.suggestion_items(settings_file.suggested_in(before))}
+    now = set()
+    for suggestion in assembly.suggestions:
+        now.add(suggestion.item)
+        old = previous.get(suggestion.item)
+        old_value = None if old is None else (old.name if old.kind == "features" else old.value)
+        out["suggestions"].append({
+            "item": _text(suggestion.item),
+            "value": _text(review.scalar(suggestion.value)),
+            "status": suggestion.status,
+            "detail": _text(suggestion.detail),
+            "change": "new" if old is None else ("same" if old_value == suggestion.value else "changed"),
+            "before": None if old is None else _text(review.scalar(old_value)),
+        })
+        out["notes"].extend(_text(n) for n in _suggestion_notes(staged, suggestion))
+    out["withdrawn"] = [_text(key) for key in previous if key not in now]
+    return out
+
+
+def _suggestion_notes(staged: UserConfig, suggestion: compose.Suggestion) -> list[str]:
+    """What the reviewer should know about a suggestion that isn't applied."""
+    item = suggestion.item
+    if suggestion.status == compose.UNMAPPED:
+        name = item.partition(":")[2]
+        found = suggestions.providers(staged, name)
+        which = f"{', '.join(found)} each provide it" if found else "no feature provides it"
+        return [(
+            f"The project suggests the feature `{name}`, but {which}: add the one you want to your "
+            f"settings file's `features`, or decline `{item}`."
+        )]
+    if suggestion.status == compose.REFUSED:
+        return [f"The project's suggestion `{item}` isn't applied: {suggestion.detail}"]
+    if suggestion.status == compose.DECLINED and item == "read-only-root":
+        return ["You decline the project's `read-only-root`: the dev container's root file system stays writable."]
+    return []
 
 
 def _containers(staged: UserConfig, staged_dir: Path) -> list[jdata.JsonData]:
@@ -262,6 +339,19 @@ def build_report(
         recommendations.append(
             "Some commands aren't in the host file; approval resolves them, and shows where they run."
         )
+    if any(
+        jdata.find_str(entry, "status") in (compose.REFUSED, compose.UNMAPPED)
+        for entry in jdata.find_list(inspection.runtime, "suggestions") or [] if isinstance(entry, dict)
+    ):
+        recommendations.append(
+            "Some of the project's suggestions for the dev environment aren't applied: its entry "
+            "says why, and what to change in your settings file."
+        )
+    if jdata.find_list(inspection.runtime, "errors"):
+        recommendations.append(
+            "The dev environment's compose file can't be assembled: fix your settings file "
+            f"({settings_file.FILE_NAME}) or the variants, or deny the pull."
+        )
     if any(jdata.find_str(v, "status") in ("modified", "untracked") for v in vcs.values()):
         recommendations.append(
             "Some files aren't as committed: commit or review them before pulling, or pull from a commit."
@@ -285,11 +375,15 @@ def build_report(
             "values": {
                 key: _text(review.scalar(dev[key])) for key in DEV_CONTAINER_KEYS if key in dev
             },
-            "project": {key: _text(review.scalar(value)) for key, value in sorted(container.items())},
+            "project": {
+                key: _text(review.scalar(value)) for key, value in sorted(container.items())
+                if key != suggestions.RUNTIME_KEY
+            },
         },
         "files": files,
         "host-commands": host_commands,
         "egress": egress,
+        "runtime": inspection.runtime,
         "findings": [
             {
                 "id": fid,
@@ -352,7 +446,9 @@ def analyze(
         base_manifest(config, provenance.env_id, provenance.project_dir),
         current_manifest(config, provenance.env_id, provenance.project_dir),
     )
-    wd.save_analysis(workdir.AnalysisRecord(analysis_id, inspection.files.manifest, inspection.host_hash))
+    wd.save_analysis(workdir.AnalysisRecord(
+        analysis_id, inspection.files.manifest, inspection.host_hash, inspection.settings_hash,
+    ))
     return report
 
 
@@ -360,8 +456,8 @@ def changed(config: UserConfig, workdir_id: str, analysis_id: str) -> jdata.Dict
     """`scoter pull changed`: the paths added, removed or changed since the analysis.
 
     Nothing is analyzed: the working directory is snapshotted, and compared
-    with the snapshot the analysis named.  `host-file` says whether the host
-    file changed.
+    with the snapshot the analysis named.  `host-file` and `settings-file`
+    say whether the host and settings files changed.
     """
     wd = workdir.open_workdir(config, workdir_id)
     record = wd.analysis(analysis_id)
@@ -373,4 +469,5 @@ def changed(config: UserConfig, workdir_id: str, analysis_id: str) -> jdata.Dict
         "removed": sorted(set(before) - set(after)),
         "changed": [p for p in seed.differences(record.files, now.manifest) if p in before and p in after],
         "host-file": host_hash != record.host_file,
+        "settings-file": settings_file.digest(wd.settings()) != record.settings_file,
     }

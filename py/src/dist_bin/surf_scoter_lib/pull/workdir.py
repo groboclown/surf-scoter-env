@@ -5,6 +5,7 @@
         work/ID/                               0700  the working directory
             files/                                   a copy of the source's files, nothing added
             host.json                                its host file, beside them (VER-42)
+            settings.yaml                            its settings file, if it has one
         records/ID/                            0700  outside the working directory (VER-25)
             provenance.json                    0600  written once, by `seed`
             analyses/AID.json                  0600  each analysis: the snapshot it names
@@ -26,7 +27,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import fileutil, host_file, jdata
+from .. import fileutil, host_file, jdata, settings_file
 from ..err import ConfigErr
 from ..user_config import UserConfig
 from ..verified import snapshot
@@ -70,11 +71,12 @@ def new_analysis_id(now: datetime.datetime) -> str:
 
 
 def fingerprint(config: UserConfig) -> str:
-    """The setup a working directory is read under: its state directory, store and checks.
+    """The setup a working directory is read under: its state directory, store, checks and variants.
 
     `seed` records it, and every later phase must be given a SUC with the
     same, so a reviewer started with a different environment can't read
-    another state directory, or judge by other checks (VER-29).
+    another state directory, or judge by other checks or another gateway
+    (VER-29).
     """
     resolved = config.raw("resolved")
     sections = resolved if isinstance(resolved, dict) else {}
@@ -87,6 +89,7 @@ def fingerprint(config: UserConfig) -> str:
             for name, section in sorted(sections.items())
             if isinstance(section, dict) and ("project-files" in section or "egress-hosts" in section)
         },
+        "role-variants": config.raw("resolved", "dev-env", "role-variants"),
     })
 
 
@@ -118,6 +121,9 @@ class Provenance:
     # The id of the whole source snapshot, every file in it: a run compares
     # the project's files with it, by hash alone (VER-21).
     source_id: str | None = None
+    # The settings file's text before seeding wrote the project's suggestions
+    # into it (None without one): the review shows what changed.
+    settings_before: str | None = None
 
     def to_json(self) -> jdata.DictJsonData:
         """As JSON data."""
@@ -135,6 +141,7 @@ class Provenance:
             "created-at": time_text(self.created_at),
             "warnings": list(self.warnings),
             "source-id": self.source_id,
+            "settings-before": self.settings_before,
         }
 
     @staticmethod
@@ -154,16 +161,18 @@ class Provenance:
             created_at=parse_time(jdata.req_str(data, "created-at")),
             warnings=[jdata.req_str(w) for w in jdata.find_list(data, "warnings") or []],
             source_id=jdata.find_str(data, "source-id"),
+            settings_before=jdata.find_str(data, "settings-before"),
         )
 
 
 @dataclass(frozen=True)
 class AnalysisRecord:
-    """What an analysis looked at: the working directory's files and host file, by hash."""
+    """What an analysis looked at: the working directory's files, host file and settings file, by hash."""
 
     analysis_id: str
     files: snapshot.Manifest
     host_file: str
+    settings_file: str = settings_file.digest(None)
 
     def to_json(self) -> jdata.DictJsonData:
         """As JSON data."""
@@ -172,6 +181,7 @@ class AnalysisRecord:
             "id": self.analysis_id,
             "files": self.files.to_json(),
             "host-file": self.host_file,
+            "settings-file": self.settings_file,
         }
 
     @staticmethod
@@ -181,6 +191,7 @@ class AnalysisRecord:
             analysis_id=check_analysis_id(jdata.req_str(data, "id")),
             files=snapshot.Manifest.from_json(jdata.req_dict(data, "files")),
             host_file=jdata.req_str(data, "host-file"),
+            settings_file=jdata.find_str(data, "settings-file") or settings_file.digest(None),
         )
 
 
@@ -206,6 +217,15 @@ class WorkDir:
     def host_file(self) -> Path:
         """The host file, beside the files."""
         return self.path / host_file.FILE_NAME
+
+    @property
+    def settings_file(self) -> Path:
+        """The settings file, beside the files; it may not be there."""
+        return self.path / settings_file.FILE_NAME
+
+    def settings(self) -> str | None:
+        """The settings file's text, as it is now; None when there isn't one."""
+        return settings_file.read(self.settings_file)
 
     def save_analysis(self, record: AnalysisRecord) -> None:
         """Record an analysis, beside the working directory."""

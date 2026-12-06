@@ -18,6 +18,7 @@
 //! That allows building the configuration up in steps.
 
 pub mod command;
+pub mod compose;
 pub mod dev_env;
 pub mod egress;
 pub mod environment;
@@ -27,6 +28,7 @@ pub mod pattern;
 pub mod project;
 pub mod public_suffix;
 pub mod read;
+pub mod settings_file;
 pub mod simple_checks;
 pub mod system;
 
@@ -39,6 +41,7 @@ use dev_env::DevContainer;
 use environment::{EnvPlan, EnvRules};
 use host_file::HostFile;
 use project::ProjectConfig;
+use settings_file::SettingsFile;
 use system::{Env, LoadedFrom, SetupBase, SetupInputs, SetupOptions, SetupRecord, SystemConfig};
 
 use crate::universal::ActiveConfigLocations;
@@ -162,6 +165,9 @@ pub struct LoadOptions {
     /// The configuration's host file (`--host-file`): where each of its
     /// commands' programs is.  It goes with `--config-dir`.
     pub host_file: Option<PathBuf>,
+    /// The configuration's settings file (`--settings-file`): your own
+    /// settings for its dev environment.  It goes with `--config-dir`.
+    pub settings_file: Option<PathBuf>,
 }
 
 /// What `load_all` uses from a universal configuration file: the setup, and
@@ -186,9 +192,12 @@ struct UniversalInput {
     /// The host file `host-brokered` was built from: its file, and its contents.
     #[serde(default)]
     host_file: Option<HostFileInput>,
+    /// The settings file the setup's role variants follow: its file, and its contents.
+    #[serde(default)]
+    settings_file: Option<HostFileInput>,
 }
 
-/// A universal configuration file's `host-file`.
+/// A universal configuration file's `host-file` or `settings-file`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostFileInput {
@@ -231,6 +240,8 @@ pub struct FullConfig {
     pub dev_container: Option<DevContainer>,
     /// The configuration's host file, when given.
     pub host_file: Option<HostFile>,
+    /// The configuration's settings file, when given (or carried over).
+    pub settings_file: Option<SettingsFile>,
 }
 
 impl FullConfig {
@@ -480,6 +491,11 @@ pub fn load_universal_with_env(path: &Path, mut env: Env) -> Result<FullConfig, 
             .map_err(|e| errors.extend(e))
             .ok()
     });
+    let settings_file = universal.settings_file.and_then(|input| {
+        settings_file::parse(input.contents, &input.file)
+            .map_err(|e| errors.extend(e))
+            .ok()
+    });
     errors.extend(project_mount_problems(
         project.as_ref(),
         dev_container.as_ref(),
@@ -490,6 +506,7 @@ pub fn load_universal_with_env(path: &Path, mut env: Env) -> Result<FullConfig, 
             project,
             dev_container,
             host_file,
+            settings_file,
         }),
         _ => Err(ConfigErrors(errors)),
     }
@@ -604,6 +621,30 @@ pub fn load_all_with_env(options: &LoadOptions, env: Env) -> Result<FullConfig, 
             .filter(|u| same_project(u))
             .and_then(|u| u.active_config_locations.project_branch.clone()),
     };
+    // The settings file goes with the configuration: given, or carried over
+    // with it.  Read before the setup, as its `roles` choose variants.
+    if options.settings_file.is_some() && config_dir.is_none() {
+        errors.push(ConfigError::new(
+            None,
+            "",
+            "--settings-file needs the configuration it's for (--config-dir) to go with it",
+        ));
+    }
+    let carry_settings = options.config_dir.is_none() && options.project_dir.is_none();
+    let settings_file = match &options.settings_file {
+        Some(file) => settings_file::read(&absolute(file))
+            .map_err(|e| errors.extend(e))
+            .ok(),
+        None if carry_settings => universal
+            .as_ref()
+            .and_then(|u| u.settings_file.as_ref())
+            .and_then(|input| {
+                settings_file::parse(input.contents.clone(), &input.file)
+                    .map_err(|e| errors.extend(e))
+                    .ok()
+            }),
+        None => None,
+    };
     let setup = SetupOptions {
         distribution_dir: options.distribution_dir.as_deref(),
         project_dir: project_dir.as_deref(),
@@ -621,6 +662,8 @@ pub fn load_all_with_env(options: &LoadOptions, env: Env) -> Result<FullConfig, 
         no_search: options.no_setup_search,
         // Only a project given this time is recorded.
         record_project: options.project_dir.is_some(),
+        replace_settings: true,
+        settings: settings_file.as_ref(),
         base: universal
             .as_ref()
             .zip(universal_path.as_deref())
@@ -712,6 +755,7 @@ pub fn load_all_with_env(options: &LoadOptions, env: Env) -> Result<FullConfig, 
             project,
             dev_container,
             host_file,
+            settings_file,
         }),
         _ => Err(ConfigErrors(errors)),
     }

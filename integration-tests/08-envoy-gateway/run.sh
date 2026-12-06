@@ -100,23 +100,11 @@ gateway_log() {
 }
 
 it_say "the user's setup chooses the Envoy gateway"
+# The gateway variant carries the gateway's settings; added to the
+# `dev-env` section lib.sh writes last.
 cat >> "${SURF_SCOTER_HOME}/setup.yaml" <<'YAML'
-dev-env:
-    paths:
-        network-gateway: ${scoter:distribution-dir}/containers/network-gateway-envoy
-    values:
-        network-gateway-image: ${dev-env-image-prefix}network-gateway-envoy
-        network-gateway-name: envoy
-        network-gateway-config-mount: /user-space/gateway/envoy.json
-        network-gateway-reads-tls: 'no'
-    runs:
-        network-gateway-write-config:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_envoy.py
-            - '{x:universal}'
-            - '{x:output}'
-            - '{x:ca-cert}'
-            - '{x:ca-key}'
+    role-variants:
+        gateway: envoy
 YAML
 
 it_say "user setup"
@@ -157,7 +145,9 @@ for url in https://github.com/ https://example.com/ https://registry.npmjs.org:8
 done
 [ "$( in_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://registry.npmjs.org/" || true )" = 404 ] \
     || it_fail "plain HTTP to an allowed host wasn't refused (404)"
-gateway_log '"authority":"registry.npmjs.org","bytes_down"'
+# The last request (the plain HTTP one), as Envoy writes its log in batches;
+# earlier lines for this host would match anything shorter.
+gateway_log '"authority":"registry.npmjs.org","bytes_down":0,"bytes_up":0,"code":404,"flags":"NR"'
 it_expect "${IT_SANDBOX}/gateway.log" '"authority":"example.com:443"'
 it_expect "${IT_SANDBOX}/gateway.log" '"authority":"registry.npmjs.org:8443","bytes_down":0,"bytes_up":0,"code":404,"flags":"NR"'
 # A refused request never got an upstream: Envoy didn't resolve it.
