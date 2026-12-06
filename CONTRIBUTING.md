@@ -128,9 +128,11 @@ New releases must pass these gates:
 * Patch versions:
     * Open security issues are fine, if the patch covers at least one security issue.  This allows incremental fixes for security issues as they close, rather than waiting for all fixes to come in.
 * Bump version numbers:
-    * [host + generator](rust/host/Cargo.toml) (`workspace.package`)
-    * [client + bridge](rust/container/Cargo.toml) (`workspace.package`)
+    * [host + generator](rust/host/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
+    * [client + broker](rust/container/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
     * [comm library](rust/container/comm/Cargo.toml) (`package`)
+    * [envoy filter plugin](containers/network-gateway-envoy/secrets/filter/Cargo.toml)
+    * [envoy inject plugin](containers/network-gateway-envoy/secrets/inject/Cargo.toml)
     * [Python sources](py/pyproject.toml)
     * [`version.txt`](version.txt)
     * TODO scoter.py when it supports the version argument.
