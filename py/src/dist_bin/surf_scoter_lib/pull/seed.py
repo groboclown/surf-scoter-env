@@ -14,7 +14,9 @@ is here (VER-23):
 3. Restore only those files into a new working directory's `files/`.
 4. Ask the VCS about the copied files (`vcs_files.file_status`).
 5. Resolve the host commands through the path checks, keeping the
-   developer's own entries, and write the host file beside `files/`.
+   developer's own entries, and write the host file beside `files/`, with
+   the settings file: the developer's own, with the project's suggestions
+   written again below its marker line (`suggestions.merge`).
 6. Record the provenance, outside the working directory (VER-25).
 
 The seeded files' blobs go into the store, so the base can be recorded at
@@ -27,7 +29,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import fileutil, host_file, jdata, vcs_files
+from .. import fileutil, host_file, jdata, settings_file, suggestions, vcs_files
 from ..err import ConfigErr
 from ..user_config import FoundProject, UserConfig
 from ..verified import configs, lookup, snapshot, store
@@ -98,10 +100,14 @@ def open_store(config: UserConfig) -> store.VerifiedStore:
 
 def generate_on(
     config: UserConfig, found: FoundProject, staged: Path, work: Path, generate: Generate,
+    settings: Path | None = None,
 ) -> UserConfig:
-    """The generator's view of the staged copy `staged`, for the found project."""
+    """The generator's view of the staged copy `staged`, for the found project, with its settings file."""
     work.mkdir(mode=fileutil.MODE_USER_RWX)
-    data, problems = generate(config, [*found.generator_args(), "--config-dir", str(staged)], work)
+    args = [*found.generator_args(), "--config-dir", str(staged)]
+    if settings is not None:
+        args.extend(["--settings-file", str(settings)])
+    data, problems = generate(config, args, work)
     if data is None:
         raise workdir.PullErr("The project's files can't be read: " + "; ".join(problems))
     return UserConfig(data)
@@ -144,6 +150,9 @@ class Source:
     # What the seeded files are compared with: the base for the project, the
     # configuration unlocked from for the unlocked copy.
     compare_with: snapshot.Manifest | None
+    # The settings file's text the new configuration starts with: the
+    # unlocked copy's, or the configuration in use's.
+    settings: str | None = None
 
 
 def read_source(
@@ -164,11 +173,12 @@ def read_source(
         if link is None or link.unlocked is None:
             raise workdir.PullErr("Your configuration isn't unlocked: `scoter unlock` makes a copy to edit.")
         from_config = None if link.unlocked.from_id is None else configs.load_config(verified, link.id, link.unlocked.from_id)
-        taken, host = unlocked.read(unlocked.root(config, link.id), file_name, limits)
+        taken, host, settings = unlocked.read(unlocked.root(config, link.id), file_name, limits)
         return Source(
             taken, {"kind": FROM_UNLOCKED, "from": link.unlocked.from_id, "template": link.unlocked.template},
             host if host is not None else (from_config.host_file if from_config else None),
             None if from_config is None else from_config.snapshot,
+            settings,
         )
     if source == FROM_LOCKED:
         if link is None or link.in_use is None:
@@ -179,10 +189,13 @@ def read_source(
         return Source(
             snapshot.from_store(verified, in_use.snapshot),
             {"kind": FROM_LOCKED, "config": in_use.id, "name": in_use.name},
-            in_use.host_file, None,
+            in_use.host_file, None, in_use.settings_file,
         )
-    # From the project: committed at `ref`, by default.
-    previous = _host_file_in_use(verified, link)
+    # From the project: committed at `ref`, by default.  The settings are
+    # yours, so they're kept from the configuration in use.
+    current = _in_use(verified, link)
+    previous = None if current is None else current.host_file
+    settings = None if current is None else current.settings_file
     base = None if link is None else link.base
     can_show = found.vcs is not None and found.vcs_root is not None and vcs_files.can_show(config, found.vcs)
     if working_tree or not can_show:
@@ -193,10 +206,12 @@ def read_source(
             )
         taken = snapshot.snapshot_source(files_dir, file_name, limits)
         record: jdata.DictJsonData = {"kind": FROM_PROJECT, "from": "working-tree", "ref": None, "commit": None}
-        return Source(taken, record, previous, base)
+        return Source(taken, record, previous, base, settings)
     assert found.vcs is not None and found.vcs_root is not None  # nosec: B101  # can_show
     commit, taken = vcs_files.snapshot_commit(config, found.vcs, found.vcs_root, ref, files_dir, limits)
-    return Source(taken, {"kind": FROM_PROJECT, "from": "commit", "ref": ref, "commit": commit}, previous, base)
+    return Source(
+        taken, {"kind": FROM_PROJECT, "from": "commit", "ref": ref, "commit": commit}, previous, base, settings,
+    )
 
 
 def seed(
@@ -237,14 +252,17 @@ def seed(
         # 2. What the build uses, from the copy the generator read.
         with tempfile.TemporaryDirectory(dir=workdir.pull_root(config)) as tmp:
             staged = stage(read.snapshot, Path(tmp), limits)
-            staged_config = generate_on(config, found, staged, Path(tmp) / "generator", generate)
+            settings = None if read.settings is None else settings_file.write(Path(tmp), read.settings)
+            staged_config = generate_on(config, found, staged, Path(tmp) / "generator", generate, settings)
             check_vcs(staged_config, found)
             parsed = snapshot.ParsedFiles(staged_config.project_setup(), staged_config.dev_container())
             selected = snapshot.select_build(
                 read.snapshot, staged, file_name, lookup.container_dirs(staged_config), parsed,
             )
-            # 5. The host commands, through the path checks (VER-31).
+            # 5. The host commands, through the path checks (VER-31), and
+            # the project's suggestions, into the settings file.
             resolution = host_file.resolve(staged_config, path_env, read.previous_host)
+            merged = suggestions.merge(read.settings, staged_config)
         if not from_project:
             # A program found again at the same name may not be the one approved (BRIDGE-13).
             warnings.extend(f"Host commands, resolved again: {c}" for c in resolution.changes)
@@ -253,6 +271,8 @@ def seed(
             selected.manifest, path / workdir.FILES_DIR, limits, lambda rel, _: selected.contents[rel],
         )
         host_file.write(path, resolution.contents)
+        if merged is not None:
+            settings_file.write(path, merged)
         with verified.locked():
             selected.store(verified)
         # 4. The VCS, about the copied files.
@@ -264,7 +284,7 @@ def seed(
         since_base = None if read.compare_with is None else differences(read.compare_with, selected.manifest)
         fingerprint = workdir.fingerprint(config)
         recorded = jdata.find_str(link.provenance, "fingerprint") if link and link.provenance else None
-        unchanged = from_project and since_base == [] and recorded == fingerprint
+        unchanged = from_project and since_base == [] and recorded == fingerprint and merged == read.settings
         workdir.save_provenance(records, workdir.Provenance(
             workdir_id=workdir_id,
             env_id=env_id,
@@ -278,6 +298,7 @@ def seed(
             created_at=now_utc(),
             warnings=warnings,
             source_id=read.snapshot.manifest.id if from_project else None,
+            settings_before=read.settings,
         ))
     except BaseException:
         shutil.rmtree(path, ignore_errors=True)
@@ -286,12 +307,11 @@ def seed(
     return Seeded(workdir_id, path, unchanged, warnings)
 
 
-def _host_file_in_use(verified: store.VerifiedStore, link: configs.Link | None) -> jdata.DictJsonData | None:
-    """The host file of the configuration in use, which the new one keeps the developer's entries of."""
+def _in_use(verified: store.VerifiedStore, link: configs.Link | None) -> configs.LockedConfig | None:
+    """The configuration in use: the new one keeps the developer's host file entries, and the settings."""
     if link is None or link.in_use is None:
         return None
-    config = configs.load_config(verified, link.id, link.in_use)
-    return None if config is None else config.host_file
+    return configs.load_config(verified, link.id, link.in_use)
 
 
 def _unknown(copy: Path) -> vcs_files.StatusReport:

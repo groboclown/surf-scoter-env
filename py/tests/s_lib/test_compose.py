@@ -81,8 +81,10 @@ def config(
     gateway: dict[str, Any] | None = None, dev: dict[str, Any] | None = None,
     features: dict[str, dict[str, Any]] | None = None, engine: str | None = "podman",
     values: dict[str, Any] | None = None, accepted: list[str] | None = None,
+    settings: dict[str, Any] | None = None,
 ) -> UserConfig:
     return UserConfig({
+        **({} if settings is None else {"settings-file": {"file": "/staged/settings.yaml", "contents": settings}}),
         "resolved": {"dev-env": {
             "values": {**({"container-engine": engine} if engine else {}), **(values or {})},
             "value-lists": {"accepted-risks": accepted or []},
@@ -315,6 +317,191 @@ class AssembleTest(unittest.TestCase):
     def test_no_sources(self) -> None:
         with self.assertRaisesRegex(ComposeErr, "role-variants"):
             compose.assemble(UserConfig({"resolved": {}}))
+
+
+# The frame's `dev` rules, and a `dev` variant's, for every settings key.
+SETTINGS_FRAME = copy.deepcopy(FRAME)
+SETTINGS_FRAME["roles"]["dev"].update({
+    "memswap_limit": {"set": {"range": ["256m", "1t"]}},
+    "pids_limit": {"set": {"range": [64, 100000]}},
+    "shm_size": {"set": {"range": ["64m", "64g"]}},
+    "tmpfs": {"add": "any"},
+})
+SETTINGS_DEV = with_dev(rules={
+    "cpus": {"set": {"range": [1, 8]}},
+    "mem_limit": {"set": {"range": ["1g", "16g"]}},
+    "memswap_limit": {"set": {"range": ["1g", "16g"]}},
+    "pids_limit": {"set": {"range": [256, 8192]}},
+    "shm_size": {"set": {"range": ["64m", "4g"]}},
+    "read_only": {"set": {"enum": [True]}},
+    "tmpfs": {"add": "any"},
+    "environment": {"add": {"environment": {
+        "names": "env", "values": "text", "blocked": ["HTTP_PROXY", "SCOTER_*"],
+        "risk": {"6.0": ["LD_PRELOAD"]}, "unlisted": 2.0,
+    }}},
+    "devices": {"add": "any", "risk": {"id": "devices", "level": 8.0}},
+})
+GPU = {"frame": 1, "risk-level": 8.0, "service": {"devices": ["/dev/nvidia0"]}}
+
+
+def with_settings(settings: dict[str, Any], **extra: Any) -> UserConfig:
+    return config(frame=SETTINGS_FRAME, dev=SETTINGS_DEV, settings=settings, **extra)
+
+
+class SettingsTest(unittest.TestCase):
+    """The settings file's values, applied to `dev` within the `dev` variant's rules."""
+
+    def test_service(self) -> None:
+        self.assertEqual(
+            compose.settings_service({
+                "cpus": 2, "mem-limit": "4g", "pids-limit": 512, "shm-size": "1g", "read-only-root": True,
+                "environment": {"A": "b"}, "tmpfs": [{"path": "/scratch", "size": "1g"}, {"path": "/t", "size": 2048.0}],
+                "roles": {"gateway": "envoy"}, "features": ["gpu"], "accepted-risks": ["devices"],
+            }),
+            {
+                "cpus": 2, "mem_limit": "4g", "memswap_limit": "4g", "pids_limit": 512, "shm_size": "1g",
+                "read_only": True, "environment": {"A": "b"}, "tmpfs": ["/scratch:size=1g", "/t:size=2048"],
+            },
+        )
+        self.assertEqual(compose.settings_service({"read-only-root": False, "environment": {}}), {})
+
+    def test_applied(self) -> None:
+        assembly = compose.assemble(with_settings({
+            "cpus": 6, "mem-limit": "12g", "shm-size": "2g", "read-only-root": True,
+            "tmpfs": [{"path": "/scratch", "size": "1g"}],
+        }))
+        dev = assembly.document["services"]["dev"]
+        self.assertEqual((dev["cpus"], dev["mem_limit"], dev["memswap_limit"]), (6, "12g", "12g"))
+        self.assertEqual((dev["shm_size"], dev["read_only"], dev["tmpfs"]), ("2g", True, ["/scratch:size=1g"]))
+        self.assertEqual(assembly.findings, [])
+
+    def test_outside_the_rules(self) -> None:
+        for settings, expected in [
+            ({"cpus": 12}, "cpus"),
+            ({"mem-limit": "64g"}, "mem_limit"),
+            ({"environment": {"HTTP_PROXY": "http://elsewhere"}}, "HTTP_PROXY"),
+        ]:
+            with self.subTest(settings=settings), self.assertRaisesRegex(ComposeErr, expected) as raised:
+                compose.assemble(with_settings(settings))
+            self.assertIn("settings /staged/settings.yaml", str(raised.exception))
+        # A variant with no rules for them: nothing may change.
+        with self.assertRaisesRegex(ComposeErr, "shm_size"):
+            compose.assemble(config(settings={"shm-size": "1g"}))
+
+    def test_findings_and_accepted(self) -> None:
+        cfg = with_settings({"environment": {"MAVEN_OPTS": "-X", "LD_PRELOAD": "/x.so"}, "accepted-risks": ["environment"]},
+                            accepted=["devices"])
+        assembly = compose.assemble(cfg)
+        self.assertEqual(
+            sorted((f.risk, f.level, f.layer) for f in assembly.findings),
+            [("environment", 2.0, "settings /staged/settings.yaml"), ("environment", 6.0, "settings /staged/settings.yaml")],
+        )
+        self.assertEqual(compose.accepted_risks(cfg), {"devices", "environment"})
+        self.assertEqual(compose.accepted_risks(config()), set())
+
+    def test_features(self) -> None:
+        """The settings file's features come first; `--feature` adds to them."""
+        cfg = with_settings({"features": ["gpu"]}, features={"gpu": GPU, "other": GPU})
+        assembly = compose.assemble(cfg)
+        self.assertEqual(assembly.features, ["gpu"])
+        self.assertEqual(assembly.document["services"]["dev"]["devices"], ["/dev/nvidia0"])
+        self.assertEqual([(f.risk, f.level) for f in assembly.findings], [("devices", 8.0)])
+        self.assertEqual(compose.assemble(cfg, ["other", "gpu"]).features, ["gpu", "other"])
+        with self.assertRaisesRegex(ComposeErr, "No feature `nope`"):
+            compose.assemble(with_settings({"features": ["nope"]}))
+
+
+GPU_A = {**GPU, "provides": ["gpu"]}
+
+
+class SuggestionsTest(unittest.TestCase):
+    """The project's suggestions (the settings file's `suggested`), each applied on its own."""
+
+    def statuses(self, assembly: compose.Assembly) -> dict[str, tuple[str, str]]:
+        return {s.item: (s.status, s.detail) for s in assembly.suggestions}
+
+    def test_applied(self) -> None:
+        assembly = compose.assemble(with_settings(
+            {"suggested": {
+                "cpus": 6, "mem-limit": "12g", "pids-limit": 4096, "shm-size": "2g", "read-only-root": True,
+                "environment": {"MAVEN_OPTS": "-X"}, "tmpfs": [{"path": "/scratch", "size": "1g"}],
+                "features": {"gpu": "gpu-a"},
+            }},
+            features={"gpu-a": GPU_A},
+        ))
+        dev = assembly.document["services"]["dev"]
+        self.assertEqual((dev["cpus"], dev["mem_limit"], dev["memswap_limit"], dev["pids_limit"]), (6, "12g", "12g", 4096))
+        self.assertEqual((dev["shm_size"], dev["read_only"], dev["tmpfs"]), ("2g", True, ["/scratch:size=1g"]))
+        self.assertEqual(dev["environment"]["MAVEN_OPTS"], "-X")
+        self.assertEqual(dev["devices"], ["/dev/nvidia0"])
+        self.assertEqual({k: v[0] for k, v in self.statuses(assembly).items()}, {
+            k: compose.APPLIED for k in (
+                "cpus", "mem-limit", "pids-limit", "shm-size", "read-only-root",
+                "environment:MAVEN_OPTS", "tmpfs:/scratch", "features:gpu",
+            )
+        })
+        self.assertEqual(assembly.features, ["gpu-a"])
+        # Each finding names the suggestion that made it.
+        self.assertEqual(
+            sorted((f.risk, f.layer) for f in assembly.findings),
+            [("devices", "suggested feature gpu-a"), ("environment", "suggested environment:MAVEN_OPTS")],
+        )
+
+    def test_yours_win(self) -> None:
+        assembly = compose.assemble(with_settings(
+            {
+                "cpus": 2, "environment": {"A": "mine"}, "tmpfs": [{"path": "/t", "size": "2g"}], "features": ["gpu-a"],
+                "suggested": {
+                    "cpus": 6, "environment": {"A": "theirs", "B": "b"}, "tmpfs": [{"path": "/t", "size": "1g"}],
+                    "features": {"gpu": "gpu-b"},
+                },
+            },
+            features={"gpu-a": GPU_A, "gpu-b": {**GPU_A, "service": {"devices": ["/dev/other"]}}},
+        ))
+        dev = assembly.document["services"]["dev"]
+        self.assertEqual((dev["cpus"], dev["environment"]["A"], dev["tmpfs"]), (2, "mine", ["/t:size=2g"]))
+        self.assertEqual(dev["environment"]["B"], "b")
+        self.assertEqual(dev["devices"], ["/dev/nvidia0"])
+        statuses = self.statuses(assembly)
+        for item in ("cpus", "environment:A", "tmpfs:/t", "features:gpu"):
+            self.assertEqual(statuses[item][0], compose.YOURS, item)
+        self.assertEqual(statuses["environment:B"][0], compose.APPLIED)
+
+    def test_declined_unmapped_and_refused(self) -> None:
+        assembly = compose.assemble(with_settings(
+            {
+                "declined": ["read-only-root", "environment:LD_PRELOAD"],
+                "suggested": {
+                    "read-only-root": True, "cpus": 12, "mem-limit": "8g",
+                    "environment": {"LD_PRELOAD": "/x.so", "HTTP_PROXY": "http://elsewhere"},
+                    "features": {"gpu": None, "fpga": "missing"},
+                },
+            },
+        ))
+        statuses = self.statuses(assembly)
+        self.assertEqual(statuses["read-only-root"][0], compose.DECLINED)
+        self.assertEqual(statuses["environment:LD_PRELOAD"][0], compose.DECLINED)
+        self.assertEqual(statuses["features:gpu"][0], compose.UNMAPPED)
+        self.assertEqual(statuses["cpus"][0], compose.REFUSED)
+        self.assertIn("cpus", statuses["cpus"][1])
+        self.assertEqual(statuses["environment:HTTP_PROXY"][0], compose.REFUSED)
+        self.assertEqual(statuses["features:fpga"], (compose.REFUSED, "no feature `missing` for `dev`"))
+        # The rest still apply; a refused one changes nothing.
+        self.assertEqual(statuses["mem-limit"][0], compose.APPLIED)
+        dev = assembly.document["services"]["dev"]
+        self.assertEqual((dev["cpus"], dev["mem_limit"]), (4, "8g"))
+        self.assertNotIn("read_only", dev)
+        self.assertEqual(dev["environment"], {"HTTP_PROXY": "http://gateway:3128"})
+        self.assertEqual(assembly.findings, [])
+        self.assertEqual(
+            [str(s) for s in assembly.suggestions[:2]],
+            ["cpus = `12`: refused (`dev: cpus` must be from 1 to 8 (the `dev` variant's rules))",
+             "mem-limit = `8g`: applied"],
+        )
+
+    def test_none(self) -> None:
+        self.assertEqual(compose.assemble(with_settings({"cpus": 2})).suggestions, [])
+        self.assertEqual(compose.assemble(config()).suggestions, [])
 
 
 class FrameCheckTest(unittest.TestCase):

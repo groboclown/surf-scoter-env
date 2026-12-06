@@ -301,9 +301,8 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
     fileutil.rm(staged)
 
     # Clean up the setup and resource directories.
-    # ... currently kept to help debugging.
-    #fileutil.rm(setup_dir)
-    #fileutil.rm(resources_dir)
+    fileutil.rm(setup_dir)
+    fileutil.rm(resources_dir)
     # Keep the project's clone and its persistent store, though.
 
     return 1 if failed else 0
@@ -449,7 +448,6 @@ def _build_containers(
             print(f"No build directory set for {kind} container", file=sys.stderr)
             return None
         print(f"Building {kind} image...")
-        print(f"DEBUG {path}")
         res = config.run_command(
             "docker", "build",
             on_error=OnError.RETURN,

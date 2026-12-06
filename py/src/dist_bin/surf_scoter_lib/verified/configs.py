@@ -70,7 +70,7 @@ def new_config_id(now: datetime.datetime) -> str:
 
 @dataclass(frozen=True)
 class LockedConfig:
-    """A locked configuration: an approved snapshot and its host file."""
+    """A locked configuration: an approved snapshot, its host file, and its settings file's text, if any."""
 
     id: str
     name: str
@@ -78,11 +78,16 @@ class LockedConfig:
     created_at: datetime.datetime
     snapshot: Manifest
     host_file: jdata.DictJsonData
+    # Kept as written (`settings_file`); None when it has none.
+    settings_file: str | None = None
 
     @property
     def content_id(self) -> str:
-        """The hash of what it holds: the snapshot and the host file, not the name or time."""
-        return json_id({"snapshot": self.snapshot.id, "host-file": self.host_file})
+        """The hash of what it holds: the snapshot, host file and settings, not the name or time."""
+        held: jdata.DictJsonData = {"snapshot": self.snapshot.id, "host-file": self.host_file}
+        if self.settings_file is not None:
+            held["settings-file"] = self.settings_file
+        return json_id(held)
 
     def blobs(self) -> set[str]:
         """The blobs its snapshot refers to."""
@@ -98,6 +103,7 @@ class LockedConfig:
             "created-at": time_text(self.created_at),
             "snapshot": self.snapshot.to_json(),
             "host-file": self.host_file,
+            **({} if self.settings_file is None else {"settings-file": self.settings_file}),
         }
 
     @staticmethod
@@ -114,6 +120,7 @@ class LockedConfig:
             created_at=parse_time(jdata.req_str(data, "created-at")),
             snapshot=Manifest.from_json(jdata.req_dict(data, "snapshot")),
             host_file=jdata.req_dict(data, "host-file"),
+            settings_file=jdata.find_str(data, "settings-file"),
         )
 
 

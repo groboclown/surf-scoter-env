@@ -55,7 +55,7 @@ class FakePhases:
 
     def changed(self, workdir_id: str, analysis_id: str) -> dict:
         changed = next(self.changes, False)
-        return {"added": [], "removed": [], "changed": ["project.yaml"] if changed else [], "host-file": False}
+        return {"added": [], "removed": [], "changed": ["project.yaml"] if changed else [], "host-file": False, "settings-file": False}
 
 
 class CompareTest(unittest.TestCase):
@@ -146,6 +146,55 @@ class ReviewerTest(unittest.TestCase):
         self.assertEqual((decided.result, decided.analysis), (reviewer.DENY, None))
         decided, _ = self.review(FakePhases([_report("a1", [])], iter([])), [])
         self.assertEqual(decided.result, reviewer.DENY)
+
+    def test_runtime(self) -> None:
+        """The dev environment: the variants, the compose file's risks, and the settings file, cleaned."""
+        report = _report("a1", [])
+        report["runtime"] = {
+            "settings": True, "settings-lines": [_text("cpus: 2"), _text("# \x1b[31mred", "# \\x1b[31mred")],
+            "variants": {"gateway": "envoy", "dev": "default"}, "features": ["gpu"],
+            "findings": [_text("[8.0 devices] dev: devices (feature gpu)")], "errors": [],
+        }
+        _, out = self.review(FakePhases([report], iter([])), ["7", "", "q"])
+        self.assertIn("7. Dev environment and your settings (1 risk(s))", out)
+        self.assertIn("Variants: dev: default, gateway: envoy", out)
+        self.assertIn("Features: gpu", out)
+        self.assertIn("[8.0 devices] dev: devices (feature gpu)", out)
+        self.assertIn("    1  cpus: 2", out)
+        self.assertIn("    2  # \\x1b[31mred", out)
+        self.assertNotIn("\x1b", out)
+        report = _report("a2", [])
+        report["runtime"] = {"settings": False, "settings-lines": [], "variants": {}, "features": [],
+                             "findings": [], "errors": [_text("cpus: 512 is too many")]}
+        _, out = self.review(FakePhases([report], iter([])), ["7", "", "q"])
+        self.assertIn("(1 error(s))", out)
+        self.assertIn("Can't be assembled: cpus: 512 is too many", out)
+        self.assertIn("No settings file", out)
+
+    def test_runtime_suggestions(self) -> None:
+        """The project's suggestions: what became of each, what changed, and the notes, cleaned."""
+        report = _report("a1", [])
+        report["runtime"] = {
+            "settings": True, "settings-lines": [], "variants": {}, "features": [], "findings": [], "errors": [],
+            "suggestions": [
+                {"item": _text("cpus"), "value": _text("6"), "status": "declined", "detail": _text(""),
+                 "change": "changed", "before": _text("4")},
+                {"item": _text("environment:A"), "value": _text('"\x1b[31m"', '"\\x1b[31m"'), "status": "applied",
+                 "detail": _text(""), "change": "new", "before": None},
+                {"item": _text("features:gpu"), "value": _text('"gpu"'), "status": "unmapped",
+                 "detail": _text("no single feature provides it"), "change": "same", "before": _text('"gpu"')},
+            ],
+            "withdrawn": [_text("tmpfs:/scratch")],
+            "notes": [_text("The project suggests the feature `gpu`, but gpu-cdi, gpu-nvidia each provide it")],
+        }
+        _, out = self.review(FakePhases([report], iter([])), ["7", "", "q"])
+        self.assertIn("(0 risk(s), 3 project suggestion(s), 3 changed)", out)
+        self.assertIn("  * cpus = 6: declined (was 4)", out)
+        self.assertIn('  * environment:A = "\\x1b[31m": applied (new)', out)
+        self.assertIn('  * features:gpu = "gpu": unmapped; no single feature provides it', out)
+        self.assertIn("  * tmpfs:/scratch: no longer suggested", out)
+        self.assertIn("gpu-cdi, gpu-nvidia each provide it", out)
+        self.assertNotIn("\x1b", out)
 
     def test_unopened_nudge_and_contents(self) -> None:
         """Approval lists flagged files never opened; contents are shown with escapes visible."""

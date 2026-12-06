@@ -24,7 +24,7 @@ This document describes what the container is made of and how it's run.  [Dev co
 | The project clone | The container itself | Everything in it, including `.git` |
 | The persistent store | The container itself | What the container keeps between runs; see [DEV-16](dev-container-attack-vectors.md#dev-16-the-persistent-store-outlives-the-session) |
 
-The split matters.  The project can change anything *inside* the image, but it can't add capabilities, networks, ports or mounts.  Those come from the compose file, which the project doesn't supply.  The protections that hold up against a hostile project are the ones outside the image: the [network](network.md), the [mounts](files.md), the [host bridge's checks](host-bridge.md), and your settings.
+The split matters.  The project can change anything *inside* the image, but it can't add capabilities, networks, ports or mounts.  Those come from the compose file, which the project doesn't supply.  A project can only *suggest* typed values for the `dev` service (`container: runtime`: limits, environment variables, size-limited `tmpfs` mounts, and features by the name they provide).  Those reach the compose file only after you review them into your settings file, each within the `dev` variant's rules.  A suggested feature can grant devices, such as a GPU, but only through one of your installation's feature files, at its risk level, and under your policy mode ([DEV-17](dev-container-attack-vectors.md#dev-17-the-project-suggests-runtime-options)).  The protections that hold up against a hostile project are the ones outside the image: the [network](network.md), the [mounts](files.md), the [host bridge's checks](host-bridge.md), and your settings.
 
 
 ## The base image

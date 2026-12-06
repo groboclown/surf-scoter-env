@@ -1,11 +1,16 @@
 #SPDX:MIT
 """Test `scoter unlock`, `lock`, `switch`, `review` and `init` (`pull.lifecycle`), with the real generator."""
+import contextlib
+import io
+import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 
-from surf_scoter_lib import generator, jdata, run_config
-from surf_scoter_lib.pull import analyze, lifecycle, porcelain, reviewer, unlocked
+import main_compose
+from surf_scoter_lib import compose, generator, jdata, run_config, settings_file
+from surf_scoter_lib.pull import analyze, lifecycle, porcelain, reviewer, unlocked, workdir
 from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, store
 
@@ -107,6 +112,128 @@ class LifecycleTest(LifecycleBase):
         self.assertEqual(set(self.names()), {"default"})
         self.assertEqual(link.last_reviewed, before.last_reviewed)
         self.assertFalse(root.exists())
+
+    def in_use(self) -> configs.LockedConfig:
+        link = self.link()
+        assert link is not None and link.in_use is not None  # nosec: B101  # narrowing
+        found = configs.load_config(store.VerifiedStore.open(self.verified), self.env_id, link.in_use)
+        assert found is not None  # nosec: B101  # narrowing
+        return found
+
+    def run_config(self) -> UserConfig:
+        """The SUC a run makes, from the configuration in use or the unlocked copy."""
+        dest = Path(tempfile.mkdtemp(dir=self.tmp))
+        os.chmod(dest, 0o700)
+        return run_config.prepare(self.config(), dest, generate=generator.run, path_env=self.path_env).config
+
+    def test_settings_follow_the_configuration(self) -> None:
+        """The settings file: a starter when unlocked, stored by the lock, kept by a pull, used by the run."""
+        self.pull()
+        root = lifecycle.unlock(self.config())
+        path = root / settings_file.FILE_NAME
+        self.assertEqual(path.read_text(encoding="utf-8"), settings_file.STARTER)
+        # The starter, untouched, is no settings at all.
+        self.assertEqual(self.lock(), 0, self.lines)
+        self.assertIsNone(self.in_use().settings_file)
+        self.assertIsNone(self.run_config().raw("settings-file"))
+
+        lifecycle.unlock(self.config())
+        text = "# mine\nroles: {gateway: envoy}\ncpus: 2\naccepted-risks: [environment]\n"
+        path.write_text(text, encoding="utf-8")
+        # The unlocked copy's run uses them, before they're reviewed.
+        self.assertEqual(settings_file.contents(self.run_config())["cpus"], 2)
+        self.assertEqual(self.lock(), 0, self.lines)
+        self.assertEqual(self.in_use().settings_file, text)
+
+        run = self.run_config()
+        self.assertEqual(settings_file.contents(run)["cpus"], 2)
+        # The roles choose the variant, whose settings follow.
+        self.assertEqual(run.raw("resolved", "dev-env", "role-variants", "gateway"), "envoy")
+        self.assertEqual(run.optional_value("dev-env", "network-gateway-name"), "envoy")
+        assembly = compose.assemble(run)
+        self.assertEqual(assembly.variants["gateway"], "envoy")
+        self.assertEqual(assembly.document["services"]["dev"]["cpus"], 2)
+        self.assertIn("environment", compose.accepted_risks(run))
+        # `scoter compose` shows the configuration in use, with its settings.
+        suc = self.tmp / "compose-suc.json"
+        suc.write_text(json.dumps(self.config().raw()), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main_compose.main(["main_compose.py", str(suc), "compose", "show", "--full"]), 0)
+        shown = out.getvalue()
+        self.assertIn("Configuration: `default`, in use", shown)
+        self.assertIn("Settings file: ", shown)
+        self.assertIn("  gateway: envoy  ", shown)
+        self.assertIn("your settings file's", shown)
+        self.assertIn('"cpus": 2', shown)
+        # A switch checks them as a run would.
+        self.assertEqual(
+            lifecycle.switch(self.config(), "default", generate=generator.run, path_env=self.path_env).settings_file,
+            text,
+        )
+
+        # A pull of the project keeps them: they're yours.
+        (self.files / "env" / "Dockerfile").write_text("FROM scratch\nRUN pulled\n", encoding="utf-8")
+        self.pull()
+        self.assertEqual(self.in_use().settings_file, text)
+
+        # Unlocked again: yours, not the starter.  A setting outside the
+        # `dev` variant's rules, or one the generator refuses, isn't approved.
+        lifecycle.unlock(self.config())
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        for bad in ("cpus: 512\n", "cpu: 2\n", "roles: {gateway: nope}\n"):
+            path.write_text(bad, encoding="utf-8")
+            with self.subTest(bad=bad), self.assertRaises(workdir.PullErr):
+                self.lock()
+        # A revert names the settings file among what it throws away.
+        answers = iter([""])
+        self.assertEqual(lifecycle.revert(self.config(), ask=lambda _: next(answers), say=self.lines.append), 1)
+        self.assertIn("  settings.yaml (beside the files)", self.lines)
+        self.assertEqual(lifecycle.revert(self.config(), yes=True, say=self.lines.append), 0)
+        self.assertEqual(self.in_use().settings_file, text)
+
+    def test_suggestions_follow_the_project_file(self) -> None:
+        """The project's suggestions: merged by the pull, the lock and the review; yours win."""
+        def suggest(path: Path, runtime: str) -> None:
+            path.write_text(ONLY_LS.replace(
+                "  dev-container-path: ./env\n", f"  dev-container-path: ./env\n  runtime: {runtime}\n",
+            ), encoding="utf-8")
+        suggest(self.files / "project.yaml", "{cpus: 3}")
+        self.pull()
+        self.assertEqual(settings_file.suggested_in(self.in_use().settings_file), {"cpus": 3})
+        self.assertEqual(compose.assemble(self.run_config()).document["services"]["dev"]["cpus"], 3)
+
+        # Unlocked: the suggestions come along; yours, above them, win, and
+        # the lock writes them again from the unlocked project file.
+        root = lifecycle.unlock(self.config())
+        path = root / settings_file.FILE_NAME
+        text = path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(settings_file.STARTER))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main_compose.main(["main_compose.py", self.suc(), "compose", "merge"]), 1)
+        self.assertIn("reviewed by `scoter lock`", out.getvalue())
+        path.write_text("cpus: 2\n" + settings_file.split(text)[1], encoding="utf-8")  # type: ignore[operator]
+        suggest(root / unlocked.FILES_DIR / "project.yaml", "{cpus: 5, shm-size: 1g}")
+        self.assertEqual(self.lock(), 0, self.lines)
+        kept = self.in_use().settings_file or ""
+        self.assertTrue(kept.startswith("cpus: 2\n\n" + settings_file.MARKER))
+        self.assertEqual(settings_file.suggested_in(kept), {"cpus": 5, "shm-size": "1g"})
+        dev = compose.assemble(self.run_config()).document["services"]["dev"]
+        self.assertEqual((dev["cpus"], dev["shm_size"]), (2, "1g"))
+
+        # The review merges them again: here, nothing changed.
+        code = lifecycle.review_in_use(
+            self.config(), porcelain.Options(), say=self.lines.append,
+            review_with=self.decide(reviewer.APPROVE),  # type: ignore[arg-type]
+        )
+        self.assertEqual(code, 0, self.lines)
+        self.assertEqual(self.in_use().settings_file, kept)
+
+    def suc(self) -> str:
+        suc = self.tmp / "compose-suc.json"
+        suc.write_text(json.dumps(self.config().raw()), encoding="utf-8")
+        return str(suc)
 
     def test_revert_and_keep(self) -> None:
         """--revert asks before throwing edits away, goes back, and --keep renames the copy."""

@@ -116,7 +116,7 @@ pub fn read_source(path: &Path) -> Result<Value, Vec<ConfigError>> {
 }
 
 /// Every `<<` key under `value`.
-fn merge_keys(value: &Value, key: &str, problems: &mut Vec<(String, String)>) {
+pub(crate) fn merge_keys(value: &Value, key: &str, problems: &mut Vec<(String, String)>) {
     match value {
         Value::Sequence(items) => {
             for (i, item) in items.iter().enumerate() {

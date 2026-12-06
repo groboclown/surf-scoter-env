@@ -7,7 +7,7 @@
 //!                      [--project-clone-dir DIR] [--dev-container-settings-dir DIR]
 //!                      [--distribution-dir DIR]
 //!                      [--universal UNIVERSAL.json] [--no-setup-search]
-//!                      [--host-file HOST.json]
+//!                      [--host-file HOST.json] [--settings-file SETTINGS.yaml]
 //!                      [--output FILE]
 //!
 //! The setup files are the user's (found through `SURF_SCOTER_HOME` or
@@ -25,7 +25,9 @@
 //! searches it first for a container named in the project.  `--host-file`
 //! gives that configuration's host file, where each of its commands'
 //! programs is; `host-brokered` is built from it, and nothing is looked up
-//! on the `PATH`.
+//! on the `PATH`.  `--settings-file` gives its settings file, your own
+//! settings for its dev environment: its `roles` choose the variants in
+//! place of the setup's.
 //!
 //! `--universal` starts from a universal configuration file made earlier:
 //! its system setup is used without reading the setup files again, and its
@@ -51,7 +53,7 @@ const EXIT_USAGE: i32 = 2;
 const USAGE: &str = "Usage: gen-scoter-uc [--project-dir DIR] [--config-dir DIR] [--vcs-root DIR] [--project-branch NAME] \
                      [--project-clone-dir DIR] [--dev-container-settings-dir DIR] \
                      [--distribution-dir DIR] [--universal UNIVERSAL.json] [--no-setup-search] \
-                     [--host-file HOST.json] \
+                     [--host-file HOST.json] [--settings-file SETTINGS.yaml] \
                      [--output FILE]";
 
 fn main() {
@@ -92,6 +94,9 @@ fn run<I: IntoIterator<Item = OsString>>(args: I) -> i32 {
             );
             println!(
                 "--host-file gives the host file of the configuration --config-dir names: each command's program, which host-brokered runs, with its egress rules; nothing runs on the host without one."
+            );
+            println!(
+                "--settings-file gives the settings file of the configuration --config-dir names: your own settings for its dev environment, whose roles choose the variants."
             );
             println!("--output gives the file to write; otherwise, the JSON goes to stdout.");
             return EXIT_OK;
@@ -158,6 +163,7 @@ fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Option<Cli>, 
     let mut distribution_dir: Option<OsString> = None;
     let mut universal: Option<OsString> = None;
     let mut host_file: Option<OsString> = None;
+    let mut settings_file: Option<OsString> = None;
     let mut no_setup_search = false;
     let mut output: Option<OsString> = None;
     let mut args = args.into_iter();
@@ -189,6 +195,7 @@ fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Option<Cli>, 
             "--distribution-dir" => &mut distribution_dir,
             "--universal" => &mut universal,
             "--host-file" => &mut host_file,
+            "--settings-file" => &mut settings_file,
             "--output" => &mut output,
             _ => return Err(format!("unknown option '{s}'")),
         };
@@ -216,6 +223,7 @@ fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Option<Cli>, 
             universal: universal.map(PathBuf::from),
             no_setup_search,
             host_file: host_file.map(PathBuf::from),
+            settings_file: settings_file.map(PathBuf::from),
         },
         output: output.map(PathBuf::from),
     }))
@@ -263,6 +271,8 @@ mod tests {
             "--universal=first.json",
             "--no-setup-search",
             "--host-file=/c/host.json",
+            "--settings-file",
+            "/c/settings.yaml",
             "--output=out.json",
         ]));
         assert_eq!(
@@ -279,6 +289,7 @@ mod tests {
                     universal: Some(PathBuf::from("first.json")),
                     no_setup_search: true,
                     host_file: Some(PathBuf::from("/c/host.json")),
+                    settings_file: Some(PathBuf::from("/c/settings.yaml")),
                 },
                 output: Some(PathBuf::from("out.json")),
             })),

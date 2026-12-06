@@ -10,7 +10,9 @@ everything again (VER-28).
 
 The tree: the root summary, then the findings, the host commands, the
 egress rules, the dev container's values, the changed files, and, folded,
-the unchanged files and the findings no longer found (VER-41).  A file shows
+the unchanged files; the dev environment it runs (the variants, its
+settings file and the compose file's risks); and the findings no longer
+found (VER-41).  A file shows
 its contents through `review.file_lines`, and how it differs from the
 configuration in use.  Everything shown from the project is a report's
 `clean` text, or file contents made `visible` (VER-26).
@@ -241,9 +243,10 @@ class Reviewer:
         changed = self.phases.changed(self.workdir_id, self.analysis_id)
         paths = [p for key in ("added", "removed", "changed") for p in jdata.find_str_list(changed, key)]
         host_file = changed.get("host-file") is True
-        if not paths and not host_file:
+        settings = changed.get("settings-file") is True
+        if not paths and not host_file and not settings:
             return False
-        self.changed_files = len(paths) + (1 if host_file else 0)
+        self.changed_files = len(paths) + (1 if host_file else 0) + (1 if settings else 0)
         self.say(f"{self.changed_files} file(s) changed since the last analysis; analyzing again.")
         self.reanalyze()
         assert self.comparison is not None  # nosec: B101  # set by reanalyze
@@ -313,6 +316,7 @@ class Reviewer:
                 ("Dev container values", self.show_dev_container),
                 (f"Changed, new or flagged files ({len(changed)})", lambda c=changed: self.show_files(c)),
                 (f"Unchanged files ({len(unchanged)})", lambda u=unchanged: self.show_files(u)),
+                (self.runtime_label(), self.show_runtime),
             ]
             if resolved:
                 entries.append((f"No longer found ({len(resolved)})", self.show_resolved))
@@ -385,6 +389,65 @@ class Reviewer:
         for container in _list(self.report, "containers"):
             where = "in the configuration" if container.get("in-configuration") else "yours, outside it"
             self.say(f"  container {review.clean(str(container.get('path')))} ({where})")
+        self.pause()
+
+    def runtime_label(self) -> str:
+        runtime = jdata.find_dict(self.report, "runtime") or {}
+        problems = len(_list(runtime, "errors"))
+        risks = len(_list(runtime, "findings"))
+        mark = f"{problems} error(s)" if problems else f"{risks} risk(s)"
+        suggested = _list(runtime, "suggestions")
+        if suggested:
+            changed = sum(1 for s in suggested if isinstance(s, dict) and s.get("change") != "same")
+            changed += len(_list(runtime, "withdrawn"))
+            mark += f", {len(suggested)} project suggestion(s)"
+            if changed:
+                mark += f", {changed} changed"
+        return f"Dev environment and your settings ({mark})"
+
+    def show_runtime(self) -> None:
+        runtime = jdata.find_dict(self.report, "runtime") or {}
+        variants = jdata.find_dict(runtime, "variants") or {}
+        if variants:
+            self.say("Variants: " + ", ".join(f"{review.clean(r)}: {review.clean(str(v))}" for r, v in sorted(variants.items())))
+        features = jdata.find_str_list(runtime, "features")
+        if features:
+            self.say("Features: " + ", ".join(review.clean(f) for f in features))
+        for error in _list(runtime, "errors"):
+            self.say(f"  Can't be assembled: {clean_of(error)}")
+        findings = _list(runtime, "findings")
+        if findings:
+            self.say("Risks the compose file takes (a run applies `dev-env: values: policy-mode`):")
+            for finding in findings:
+                self.say(f"  * {clean_of(finding)}")
+        suggested = [s for s in _list(runtime, "suggestions") if isinstance(s, dict)]
+        if suggested:
+            self.say("The project's suggestions (its `container: runtime`), and what became of each:")
+            for entry in suggested:
+                change = jdata.find_str(entry, "change")
+                since = (
+                    " (new)" if change == "new"
+                    else f" (was {clean_of(entry['before'])})" if change == "changed" and entry.get("before")
+                    else ""
+                )
+                detail = clean_of(entry["detail"]) if entry.get("detail") else ""
+                self.say(
+                    f"  * {clean_of(entry['item'])} = {clean_of(entry['value'])}: "
+                    f"{review.clean(str(entry.get('status')))}{since}" + (f"; {detail}" if detail else "")
+                )
+        for item in _list(runtime, "withdrawn"):
+            self.say(f"  * {clean_of(item)}: no longer suggested")
+        notes = _list(runtime, "notes")
+        if notes:
+            self.say("Notes:")
+            for note in notes:
+                self.say(f"  * {clean_of(note)}")
+        if runtime.get("settings"):
+            self.say("Your settings file (settings.yaml, never pushed):")
+            for n, line in enumerate(_list(runtime, "settings-lines"), 1):
+                self.say(f"{n:5}  {clean_of(line)}")
+        else:
+            self.say("No settings file: the setup's variants, as they are.")
         self.pause()
 
     def show_files(self, files: list[jdata.DictJsonData]) -> None:

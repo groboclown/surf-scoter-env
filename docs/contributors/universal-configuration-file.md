@@ -11,7 +11,7 @@ gen-scoter-uc [--project-dir DIR] [--config-dir DIR] [--vcs-root DIR] [--project
               [--project-clone-dir DIR]
               [--dev-container-settings-dir DIR] [--distribution-dir DIR]
               [--universal UNIVERSAL.json] [--no-setup-search]
-              [--host-file HOST.json] [--output FILE]
+              [--host-file HOST.json] [--settings-file SETTINGS.yaml] [--output FILE]
 ```
 
 * `--vcs-root`: the root of the repository holding the project, which `scoter` finds from the setup's VCS sections (see [Version control roots](../system-config-file.md#version-control-roots)).  It must exist and hold the project directory.  It's the `scoter` location `vcs-root`; setup files can't be read from inside it.  Without a `--project-dir` this time, a `--universal` file's carries over.
@@ -19,6 +19,7 @@ gen-scoter-uc [--project-dir DIR] [--config-dir DIR] [--vcs-root DIR] [--project
 * `--project-dir`: the project: the directory holding the project files directory, with the project file in it (`scoter: values: project-files-dir` and `project-file-name` in the setup say where).  It must exist, and the setup files' `./` locations start there.  Without it, the project parts of the file (`active-config-locations`' `project-config`, `project-dir`, `vcs-root` and `dev-container-path`, `current-project-setup`, `host-brokered` and `dev-container`) are empty, unless `--universal` brings them along.
 * `--config-dir`: where the project file and the project's containers are read from, in place of the project files directory: a copy of them (see [user-owned project files](user-owned-project-files.md#the-projects-surf-scoterd-found-then-copied)).  It must exist, and needs `--project-dir`.  It's the `scoter` location `config-dir`, searched first for a container the project names; without it, it's the project files directory.
 * `--host-file`: the host file of the configuration `--config-dir` names: where each of its commands' programs is ([the host file](user-owned-project-files.md#the-host-file)).  It needs `--config-dir`.  It must name exactly the programs the configuration's commands run (a command's `program`, or its `command`), each still an executable, still the same real file (and the same contents, when it has a `sha256`), and outside the project, its clone and the repository.  `host-brokered` is then the configuration's commands, each with `program` the host file's `path`: nothing is looked up on the `PATH`.  The file goes into `host-file`, and the configuration's egress rules, with the setup's gateway, into `egress`.  Without a host file, `host-brokered` is empty and `egress` null: nothing runs on the host, and nothing gets out, without a reviewed configuration.
+* `--settings-file`: the settings file of the configuration `--config-dir` names: your own settings for its dev environment ([the settings file](user-owned-project-files.md#the-settings-file)).  It needs `--config-dir`.  Each key's shape is checked here, `suggested` and `declined` included; its values are checked against the variants' rules when the compose file is assembled.  Read before the setup, its `roles` take effect as a setup file of their own, source `settings`, above the user's, holding only `dev-env: role-variants`: the variants it names, and their settings, are the ones in effect.  The file goes into `settings-file`.  A `--universal` file's carries over while neither `--project-dir` nor `--config-dir` is given; otherwise a `settings` file in its `setup` is dropped.
 * `--project-clone-dir` and `--dev-container-settings-dir`: the host directories mounted in the launched dev container: the project's clone (writable, at the dev container's `mounts: project-clone`, or the project file's `container: mounts: project-clone`), and the settings directory with the runtime configuration files (read-only).  The program that launches the container gives these; the configuration files can't set them.  They're made absolute, but needn't exist yet.  Without them, they're `null`, unless `--universal` brings them along.  The persistent store isn't among them: it's a container volume, not a host directory.
 * `--distribution-dir`: as for the [system configuration files](../system-config-file.md).  It wins over a `scoter: paths: distribution-dir` in the setup files.  The other setup file is the user's, found through `$SURF_SCOTER_HOME` or `$XDG_CONFIG_HOME` (by default `~/.config`); no setup file is ever read from a project.
 * `--universal`: a universal configuration file made earlier, to start from.  Its `setup` is used without reading those setup files again.  Its `active-config-locations` `project-config`, `project-dir`, `project-clone-dir`, `dev-container-settings-dir`, `user-setup-file`, `user-dir` and `distribution-dir` carry over, unless this run gives or finds others.  Its `distribution-bin-dir` carries over too, as long as the distribution directory stays the same, so another program can change it in the file.  (`dev-container-path` and `cwd` are worked out again.)  Setup files found by the search that it doesn't already have are added, with their usual priority.
@@ -40,7 +41,7 @@ gen-scoter-uc --universal first.json --no-setup-search --project-dir DIR --vcs-r
     --config-dir STAGED/files
 # A run, on the configuration in use, staged:
 gen-scoter-uc --universal first.json --no-setup-search --project-dir DIR --vcs-root ROOT \
-    --config-dir STAGED/files --host-file STAGED/host.json
+    --config-dir STAGED/files --host-file STAGED/host.json --settings-file STAGED/settings.yaml
 ```
 
 `scoter` writes each universal file it passes along into a new directory only the user can use, as a file only they can read, and removes it when it's done.
@@ -259,6 +260,19 @@ The general layout:
         }
     },
 
+    // The configuration's settings file, with --settings-file: its file, and its contents,
+    // as JSON.  'null' without one.  Its 'roles' are already in effect (a 'settings' file in
+    // 'setup'); `compose.py` applies the rest to the dev service.  'suggested' is the
+    // project's suggestions, as seeding wrote them, each feature mapped to a feature file
+    // or 'null'; 'declined' names the ones refused.
+    "settings-file": {
+        "file": "/home/user/.local/state/surf-scoter/staged-x1/settings.yaml",
+        "contents": {
+            "roles": {"gateway": "envoy"}, "cpus": 8, "declined": ["read-only-root"],
+            "suggested": {"cpus": 4, "read-only-root": true, "features": {"gpu": "gpu-nvidia"}}
+        }
+    },
+
     // The configuration's egress rules, with the setup's gateway, which enforces them.
     // 'null' without a host file.  `secrets` are only the names a rule lets the
     // gateway fill in; the values are in the user's secret store, which is never
@@ -304,8 +318,13 @@ The general layout:
         // `vcs` is for the `scoter` script; the host tools don't use it.
         "vcs": "git",
         // `container: mounts: project-clone`, when given, is where the clone is mounted in
-        // the container, in place of the dev container's own.
-        "container": {"dev-container-path": "./dev-env", "mounts": {"project-clone": "/src/my-project"}},
+        // the container, in place of the dev container's own.  `container: runtime`, the
+        // project's suggestions for the dev service, is only merged into a settings file by
+        // seeding (`suggestions.py`), never applied from here.
+        "container": {
+            "dev-container-path": "./dev-env", "mounts": {"project-clone": "/src/my-project"},
+            "runtime": {"cpus": 8, "features": ["gpu"]}
+        },
         "egress": [{"host": "registry.npmjs.org", "protocol": "tls"}],
         "commands": [
             // ...
@@ -374,8 +393,9 @@ The general layout:
     // The system setup files' settings, as written (nothing expanded), so a later
     // `gen-scoter-uc --universal` can start from them without reading the files again.
     "setup": {
-        // Highest priority first.  'source' is how the file was found: 'user', 'variant'
-        // (a chosen role variant's own settings, its `setup:`) or 'distribution'.
+        // Highest priority first.  'source' is how the file was found: 'settings' (the
+        // configuration's settings file's `roles`, as `dev-env: role-variants`), 'user',
+        // 'variant' (a chosen role variant's own settings, its `setup:`) or 'distribution'.
         "files": [
             {
                 "file": "/home/user/.config/surf-scoter.d/setup.yaml",

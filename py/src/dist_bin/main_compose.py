@@ -5,7 +5,10 @@ A Surf Scoter sub-command.
 
 `scoter run` assembles the compose file from the installation's frame, the
 variant your setup chooses for each role (`dev-env: role-variants`), and
-features.  This shows what it would assemble, and its risks:
+features, with your settings file's values.  This shows what it would
+assemble, and its risks.  In a project with a configuration, it's that
+configuration's (the unlocked copy, while it's unlocked), with its settings
+file; elsewhere, your setup's alone.
 
   show [--full] [--output FILE]  the variants chosen, the findings, and with
                                  `--full` the whole document
@@ -16,6 +19,10 @@ features.  This shows what it would assemble, and its risks:
                                  original beside it as NAME.yaml.base
   diff ROLE/NAME                 how your copy, and the file it shadows, each
                                  changed since you copied it
+  merge                          write the project's suggestions into your
+                                 settings file again, through the review, as
+                                 `scoter review` does (while it's unlocked,
+                                 `scoter lock` does it)
 """
 import argparse
 import difflib
@@ -23,18 +30,21 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, compose, gen_parser
-from surf_scoter_lib.err import ConfigErr
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, compose, gen_parser, generator, review, run_config
+from surf_scoter_lib import settings_file as settings
+from surf_scoter_lib.err import ConfigErr, SurfScoterErr
+from surf_scoter_lib.pull import lifecycle, porcelain, workdir
 
 EXTENSION = ".yaml"
 BASE_SUFFIX = ".base"
 FEATURES_DIR = "features"
 # A role's, a variant's or a feature's name, as the generator checks it.
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}")
 
 
 def _print_findings(findings: Sequence[compose.Finding], accepted: set[str]) -> None:
@@ -52,17 +62,27 @@ def show(config: UserConfig, args: argparse.Namespace) -> int:
     sources = compose.Sources.of(config)
     assembly = compose.assemble(config, args.features)
     print(f"Frame: {sources.frame.file}")
-    print("Role variants (dev-env: role-variants):")
+    own = settings.file_of(config)
+    roles = settings.contents(config).get("roles") or {}
+    if own:
+        print(f"Settings file: {own}")
+    print("Role variants (dev-env: role-variants" + (", and your settings file's roles" if roles else "") + "):")
     for role, variant in sorted(sources.variants.items()):
         notes = []
         if variant.shadows:
             notes.append(f"shadows {variant.shadows}")
         if variant.stale:
             notes.append("stale: `scoter compose diff` shows how")
+        if role in roles:
+            notes.insert(0, "your settings file's")
         extra = f"  ({'; '.join(notes)})" if notes else ""
         print(f"  {role}: {variant.name}  {variant.file}{extra}")
     if assembly.features:
         print("Features: " + ", ".join(assembly.features))
+    if assembly.suggestions:
+        print("The project's suggestions (`scoter compose merge` merges them again):")
+        for suggestion in assembly.suggestions:
+            print(f"  * {review.clean(str(suggestion))}")
     for warning in assembly.warnings:
         print(f"Warning: {warning}")
     _print_findings(assembly.findings, compose.accepted_risks(config))
@@ -187,7 +207,12 @@ def diff(config: UserConfig, args: argparse.Namespace) -> int:
     return 0
 
 
-ACTIONS = {"show": show, "list": list_sources, "check": check, "copy": copy, "diff": diff}
+def merge(config: UserConfig, _args: argparse.Namespace) -> int:
+    """The project's suggestions merged into your settings file again, through the review."""
+    return lifecycle.review_in_use(config, porcelain.Options())
+
+
+ACTIONS = {"show": show, "list": list_sources, "check": check, "copy": copy, "diff": diff, "merge": merge}
 
 
 def main(argv: Sequence[str]) -> int:
@@ -213,8 +238,15 @@ def main(argv: Sequence[str]) -> int:
     if args.action in ("copy", "diff") and not args.name:
         parser.error(f"{args.action} needs ROLE/NAME")
     try:
+        if args.action in ("show", "check"):
+            with tempfile.TemporaryDirectory(prefix="compose-", dir=workdir.pull_root(config)) as tmp:
+                staged = run_config.stage_in_use(config, Path(tmp), generate=generator.run)
+                if staged is not None:
+                    config, what = staged
+                    print(f"Configuration: {what}")
+                return ACTIONS[args.action](config, args)
         return ACTIONS[args.action](config, args)
-    except ConfigErr as err:
+    except (ConfigErr, SurfScoterErr) as err:
         print(err, file=sys.stderr)
         return 1
 

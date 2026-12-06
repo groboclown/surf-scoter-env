@@ -195,7 +195,8 @@ class UserConfig:
         Never one the generator writes: those are its own.
         """
         if key in ("active-config-locations", "resolved", "setup", "host-command-checks",
-                   "host-brokered", "host-file", CURRENT_PROJECT_SETUP, "dev-container"):
+                   "host-brokered", "host-file", "settings-file", "compose", CURRENT_PROJECT_SETUP,
+                   "dev-container"):
             raise ValueError(f"`{key}` is the generator's")
         self._config[key] = value
 

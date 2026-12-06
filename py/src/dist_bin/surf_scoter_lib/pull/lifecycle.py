@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import fileutil, host_file, review, run_config
+from .. import fileutil, host_file, review, run_config, settings_file
 from ..user_config import FoundProject, UserConfig
 from ..verified import configs, lookup, snapshot, store
 from ..verified.store import now_utc
@@ -105,6 +105,7 @@ def unlock(
                 )
             backup = root.with_name(f"{root.name}.backup-{now.strftime('%Y%m%dT%H%M%SZ')}")
             os.rename(root, backup)
+        settings = None
         if source_dir is not None:
             taken = snapshot.snapshot_source(source_dir, file_name, limits)
             host = None
@@ -115,10 +116,13 @@ def unlock(
                 raise unlocked.UnlockedErr(f"Your configuration in use ({link.in_use}) isn't in the store.")
             taken = snapshot.from_store(ctx.verified, in_use.snapshot)
             host = in_use.host_file
+            settings = in_use.settings_file
         fileutil.private_dir(root, [unlocked.FILES_DIR])
         snapshot.write_files(taken.manifest, root / unlocked.FILES_DIR, limits, lambda rel, _: taken.contents[rel])
         if host is not None:
             host_file.write(root, host)
+        # Your own settings, or a starter to fill in, which isn't settings until you change it.
+        settings_file.write(root, settings if settings is not None else settings_file.STARTER)
         link = link or configs.Link(ctx.env_id, ctx.project_dir)
         link.unlocked = configs.Unlocked(now, link.in_use, template)
         link.in_use = None
@@ -219,11 +223,13 @@ def revert(
         )
         return 1
     try:
-        now_files, _ = unlocked.read(root, file_name, lookup.limits(config))
+        now_files, _, now_settings = unlocked.read(root, file_name, lookup.limits(config))
         changed = (
             seed.differences(before.snapshot, now_files.manifest) if before is not None
             else sorted(now_files.manifest.files)
         )
+        if now_settings != (before.settings_file if before is not None else None):
+            changed.append(f"{settings_file.FILE_NAME} (beside the files)")
     except (OSError, unlocked.UnlockedErr, snapshot.SnapshotErr) as err:
         say(f"Your unlocked copy can't be compared ({review.clean(str(err))}).")
         changed = ["(everything in it)"]

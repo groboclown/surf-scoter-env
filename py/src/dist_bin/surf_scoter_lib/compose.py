@@ -11,7 +11,9 @@ layer below it:
   * each role's variant changes its service as the frame's `roles: ROLE`
     rules allow, and its own `rules` (which must be within the frame's) say
     what may change on top of it;
-  * features change the `dev` service as the `dev` variant's rules allow.
+  * features change the `dev` service as the `dev` variant's rules allow;
+  * so do the configuration's settings file's values (`settings_service`),
+    after its features, which it can name too.
 
 A change on a path whose rule carries a risk is a `Finding`.  So is a frame
 that no longer keeps the containers apart (`frame_check`), as the frame can
@@ -31,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import argutil, log
+from . import argutil, log, settings_file
 from .err import ConfigErr
 from .user_config import UserConfig
 
@@ -768,6 +770,28 @@ class Sources:
         return [s for s in [*self.variants.values(), *self.features.values()] if s.stale]
 
 
+# What became of a project suggestion (the settings file's `suggested`).
+APPLIED = "applied"
+YOURS = "yours"
+DECLINED = "declined"
+UNMAPPED = "unmapped"
+REFUSED = "refused"
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """One project suggestion, and what became of it."""
+
+    item: str
+    value: Any
+    status: str
+    detail: str = ""
+
+    def __str__(self) -> str:
+        text = f"{self.item} = {_shown(self.value)}: {self.status}"
+        return f"{text} ({self.detail})" if self.detail else text
+
+
 @dataclass
 class Assembly:
     """An assembled compose document, with `${run:NAME}` values still in it."""
@@ -779,6 +803,7 @@ class Assembly:
     warnings: list[str]
     # The rules features and settings change the `dev` service under.
     dev_rules: RuleSet
+    suggestions: list[Suggestion] = field(default_factory=list)
 
 
 def _options(frame: Mapping[str, Any], config: UserConfig) -> list[tuple[str, str, Any]]:
@@ -800,9 +825,135 @@ def _options(frame: Mapping[str, Any], config: UserConfig) -> list[tuple[str, st
     return chosen
 
 
+# The settings file's values, as the `dev` service's keys.
+SETTINGS_KEYS = {
+    "cpus": ("cpus",),
+    "mem-limit": ("mem_limit", "memswap_limit"),
+    "pids-limit": ("pids_limit",),
+    "shm-size": ("shm_size",),
+}
+
+
+def _size_text(value: Any) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def settings_service(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings file's values (as the generator checked them) as `dev` service content."""
+    service: dict[str, Any] = {}
+    for key, targets in SETTINGS_KEYS.items():
+        if key in settings:
+            for target in targets:
+                service[target] = settings[key]
+    if settings.get("read-only-root") is True:
+        service["read_only"] = True
+    environment = settings.get("environment")
+    if isinstance(environment, Mapping) and environment:
+        service["environment"] = dict(environment)
+    tmpfs = settings.get("tmpfs")
+    if isinstance(tmpfs, list) and tmpfs:
+        service["tmpfs"] = [
+            f"{item['path']}:size={_size_text(item['size'])}"
+            for item in tmpfs if isinstance(item, Mapping) and "path" in item and "size" in item
+        ]
+    return service
+
+
+def settings_features(config: UserConfig, features: Sequence[str] = ()) -> list[str]:
+    """The settings file's features, then `features`, each once."""
+    named = settings_file.contents(config).get("features")
+    chosen = [str(f) for f in named] if isinstance(named, list) else []
+    return chosen + [f for f in features if f not in chosen]
+
+
+def _feature_layer(name: str, feature: Source, dev_rules: RuleSet, label: str) -> Layer:
+    level = feature.data.get("risk-level")
+    return Layer(
+        name=label, role=DEV_ROLE, rules=dev_rules,
+        rules_from=f"the `{DEV_ROLE}` variant's rules",
+        level=_level(level, f"{feature.file}: risk-level") if level is not None else NO_RISK,
+        risk=f"feature:{name}",
+    )
+
+
+def _provided(sources: Sources, features: Sequence[str]) -> set[str]:
+    """The names `features` provide, and their own."""
+    names = set(features)
+    for name in features:
+        feature = sources.features.get(name)
+        provides = feature.data.get("provides") if feature is not None else None
+        if isinstance(provides, list):
+            names.update(str(p) for p in provides)
+    return names
+
+
+def apply_suggestions(
+    service: dict[str, Any], settings: Mapping[str, Any], sources: Sources, features: Sequence[str],
+    dev_rules: RuleSet, findings: list[Finding],
+) -> tuple[dict[str, Any], list[Suggestion], list[str]]:
+    """The settings file's suggestions applied to the `dev` service, each on its own.
+
+    A suggestion your own settings set, or `declined` names, isn't applied;
+    one outside the variant's rules is refused, and the rest still apply.
+    Returns the service, what became of each suggestion, and the features applied.
+    """
+    own = {k: v for k, v in settings.items() if k != settings_file.SUGGESTED_KEY}
+    declined = settings_file.declined(settings)
+    provided = _provided(sources, features)
+    out: list[Suggestion] = []
+    applied: list[str] = []
+    for item in settings_file.suggestion_items(settings.get(settings_file.SUGGESTED_KEY)):
+        shown = item.settings()
+        value = item.value if item.kind != "features" else item.name
+        if item.key in declined:
+            out.append(Suggestion(item.key, value, DECLINED))
+            continue
+        if item.kind == "features":
+            if item.name in provided or item.value in provided:
+                out.append(Suggestion(item.key, value, YOURS, "a feature you chose provides it"))
+                continue
+            if item.value is None:
+                out.append(Suggestion(item.key, value, UNMAPPED, "no single feature provides it"))
+                continue
+            feature = sources.features.get(item.value)
+            if feature is None or (feature.data.get("applies-to") or DEV_ROLE) != DEV_ROLE:
+                out.append(Suggestion(item.key, value, REFUSED, f"no feature `{item.value}` for `{DEV_ROLE}`"))
+                continue
+            layer = _feature_layer(item.value, feature, dev_rules, f"suggested feature {item.value}")
+            changed = apply_drops(json.loads(json.dumps(service)), feature.data.get("drop"), layer)
+            changed = apply_service(changed, normalize(feature.data.get("service") or {}), layer)
+            detail = f"with `{item.value}`"
+        else:
+            if item.yours(own):
+                out.append(Suggestion(item.key, value, YOURS, "your own settings set it"))
+                continue
+            layer = Layer(
+                name=f"suggested {item.key}", role=DEV_ROLE, rules=dev_rules,
+                rules_from=f"the `{DEV_ROLE}` variant's rules",
+            )
+            changed = apply_service(json.loads(json.dumps(service)), normalize(settings_service(shown)), layer)
+            detail = ""
+        if layer.errors:
+            prefix = f"{layer.name}: "
+            out.append(Suggestion(
+                item.key, value, REFUSED, "; ".join(e.removeprefix(prefix) for e in layer.errors),
+            ))
+            continue
+        service = changed
+        findings.extend(layer.findings)
+        out.append(Suggestion(item.key, value, APPLIED, detail))
+        if item.kind == "features" and item.value is not None:
+            applied.append(item.value)
+    return service, out, applied
+
+
 def assemble(config: UserConfig, features: Sequence[str] = ()) -> Assembly:
-    """The compose document the setup chooses, with `features` added to `dev`."""
+    """The compose document the setup chooses, with the settings file's, and `features`, added to `dev`."""
     sources = Sources.of(config)
+    settings = settings_file.contents(config)
+    features = settings_features(config, features)
     frame = sources.frame.data
     if not isinstance(frame.get("compose"), Mapping):
         raise ComposeErr(f"The frame ({sources.frame.file}) has no `compose`")
@@ -855,15 +1006,28 @@ def assemble(config: UserConfig, features: Sequence[str] = ()) -> Assembly:
         if role != DEV_ROLE:
             errors.append(f"The feature `{name}` applies to `{role}`; features apply only to `{DEV_ROLE}`")
             continue
-        level = feature.data.get("risk-level")
-        layer = Layer(
-            name=f"feature {name}", role=DEV_ROLE, rules=dev_rules,
-            rules_from=f"the `{DEV_ROLE}` variant's rules",
-            level=_level(level, f"{feature.file}: risk-level") if level is not None else NO_RISK,
-            risk=f"feature:{name}",
-        )
+        layer = _feature_layer(name, feature, dev_rules, f"feature {name}")
         service = apply_drops(services[DEV_ROLE], feature.data.get("drop"), layer)
         services[DEV_ROLE] = apply_service(service, normalize(feature.data.get("service") or {}), layer)
+        errors.extend(layer.errors)
+        findings.extend(layer.findings)
+
+    # The project's suggestions, then your own values over them.
+    suggestions: list[Suggestion] = []
+    if DEV_ROLE in services and DEV_ROLE in sources.variants:
+        services[DEV_ROLE], suggestions, applied = apply_suggestions(
+            services[DEV_ROLE], settings, sources, features, dev_rules, findings,
+        )
+        features = [*features, *(f for f in applied if f not in features)]
+
+    content = settings_service(settings)
+    if content and DEV_ROLE in services and DEV_ROLE in sources.variants:
+        where = settings_file.file_of(config) or settings_file.FILE_NAME
+        layer = Layer(
+            name=f"settings {where}", role=DEV_ROLE, rules=dev_rules,
+            rules_from=f"the `{DEV_ROLE}` variant's rules",
+        )
+        services[DEV_ROLE] = apply_service(services[DEV_ROLE], normalize(content), layer)
         errors.extend(layer.errors)
         findings.extend(layer.findings)
 
@@ -883,6 +1047,7 @@ def assemble(config: UserConfig, features: Sequence[str] = ()) -> Assembly:
         features=list(features),
         warnings=warnings,
         dev_rules=dev_rules,
+        suggestions=suggestions,
     )
 
 
@@ -1029,8 +1194,12 @@ def policy_mode(config: UserConfig, given: str | None = None) -> str:
 
 
 def accepted_risks(config: UserConfig) -> set[str]:
-    """The risks accepted everywhere (`dev-env: value-lists: accepted-risks`)."""
-    return set(config.value_list(SECTION, "accepted-risks"))
+    """The risks accepted: everywhere (`dev-env: value-lists: accepted-risks`), and by the settings file."""
+    accepted = set(config.value_list(SECTION, "accepted-risks"))
+    own = settings_file.contents(config).get("accepted-risks")
+    if isinstance(own, list):
+        accepted.update(str(risk) for risk in own)
+    return accepted
 
 
 def check_policy(

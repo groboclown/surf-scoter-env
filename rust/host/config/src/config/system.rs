@@ -78,12 +78,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use yaml_serde::Value;
+use yaml_serde::{Mapping, Value};
 
 use super::command::{self, CommandTemplate, Part};
 use super::compose;
 use super::host_commands::{self, Check, CheckRecord};
 use super::read::{parse_yaml, read_limited, tag_errors};
+use super::settings_file::SettingsFile;
 use super::simple_checks::{self, EGRESS_HOSTS, PROJECT_FILES, SimpleCheck};
 use super::{ConfigError, child_key, index_key};
 
@@ -319,6 +320,9 @@ impl Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
+    /// A configuration's settings file (`settings.yaml`): only its `roles`,
+    /// as `dev-env: role-variants`, which win over every setup file's.
+    Settings,
     /// The user's setup file.
     User,
     /// A role variant's own settings (its `setup:`), from the compose
@@ -476,6 +480,10 @@ pub struct SetupOptions<'a> {
     /// Record the project file in the history: a project directory was
     /// given this time.
     pub record_project: bool,
+    /// Replace the base's settings layer with `settings`' `roles` (none when
+    /// it's `None`).  Without it, the base's is kept.
+    pub replace_settings: bool,
+    pub settings: Option<&'a SettingsFile>,
 }
 
 /// A section's merged keys.
@@ -646,6 +654,12 @@ pub fn load_with(options: &SetupOptions, env: Env) -> Result<SystemConfig, Vec<C
     }
     // New files come before the base's with the same priority.
     files.extend(base_files);
+    if options.replace_settings {
+        files.retain(|f| f.source != Source::Settings);
+        if let Some(settings) = options.settings {
+            files.extend(settings_layer(settings, &mut errors));
+        }
+    }
     files.sort_by_key(|f| f.source);
 
     let mut tool_values: Vec<(&str, Entry)> = Vec::new();
@@ -1475,6 +1489,37 @@ fn update_variants(
         }
     }
     changed
+}
+
+/// A settings file's `roles`, as a setup file setting `dev-env: role-variants`;
+/// none when it chooses no variants.
+fn settings_layer(settings: &SettingsFile, errors: &mut Vec<ConfigError>) -> Option<SetupFile> {
+    if settings.roles.is_empty() {
+        return None;
+    }
+    let roles: Mapping = settings
+        .roles
+        .iter()
+        .map(|(role, name)| (Value::String(role.clone()), Value::String(name.clone())))
+        .collect();
+    let mut groups = Mapping::new();
+    groups.insert(
+        Value::String(ROLE_VARIANTS.to_string()),
+        Value::Mapping(roles),
+    );
+    let mut sections = Mapping::new();
+    sections.insert(
+        Value::String(compose::DEV_ENV_SECTION.to_string()),
+        Value::Mapping(groups),
+    );
+    parse_setup(
+        &settings.file,
+        Source::Settings,
+        "roles",
+        Value::Mapping(sections),
+    )
+    .map_err(|e| errors.extend(e))
+    .ok()
 }
 
 /// What a variant's settings can't hold, taken out of `file`: any section
@@ -5296,5 +5341,66 @@ mod tests {
             .collect();
         assert_eq!(variants.len(), 1);
         assert!(variants[0].ends_with("envoy.yaml"), "{variants:?}");
+    }
+    #[test]
+    fn settings_roles_win() {
+        let dir = TempDir::new();
+        let dist = variant_dist(
+            &dir,
+            "setup:\n  dev-env:\n    values:\n      gateway-image: squid\n",
+        );
+        dir.write(
+            "user/setup.yaml",
+            "dev-env:\n  role-variants:\n    gateway: squid\n",
+        );
+        let first = load(Some(&dist), None, user_env(&dir)).unwrap();
+        let settings = SettingsFile {
+            file: dir.join("settings.yaml"),
+            contents: serde_json::json!({"roles": {"gateway": "envoy"}}),
+            roles: BTreeMap::from([("gateway".to_string(), "envoy".to_string())]),
+        };
+        let again = |settings: Option<&SettingsFile>, replace: bool, from: &SystemConfig| {
+            let base = SetupBase {
+                record: from.setup_record(),
+                origin: Path::new("base"),
+                loaded_from: from.loaded_from(),
+                inputs: from.setup_inputs(),
+            };
+            let options = SetupOptions {
+                base: Some(base),
+                no_search: true,
+                replace_settings: replace,
+                settings,
+                ..SetupOptions::default()
+            };
+            load_with(&options, Env::default()).unwrap()
+        };
+        // The settings file's roles win over the user's setup, and the
+        // variant they choose brings its own settings.
+        let chosen = again(Some(&settings), true, &first);
+        assert_eq!(chosen.role_variants("dev-env")["gateway"], "envoy");
+        assert_eq!(
+            chosen.get("dev-env", "gateway-image").as_deref(),
+            Some("p-envoy")
+        );
+        let record = chosen.setup_record();
+        assert_eq!(record.files[0].source, Source::Settings);
+        assert_eq!(record.files[0].file, path_text(&dir.join("settings.yaml")));
+        // Kept from a base, unless replaced.
+        let kept = again(None, false, &chosen);
+        assert_eq!(kept.role_variants("dev-env")["gateway"], "envoy");
+        let dropped = again(None, true, &chosen);
+        assert_eq!(dropped.role_variants("dev-env")["gateway"], "squid");
+        assert_eq!(
+            dropped.get("dev-env", "gateway-image").as_deref(),
+            Some("squid")
+        );
+        assert!(
+            dropped
+                .setup_record()
+                .files
+                .iter()
+                .all(|f| f.source != Source::Settings)
+        );
     }
 }

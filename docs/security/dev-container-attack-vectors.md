@@ -23,6 +23,7 @@ This analysis starts from one assumption: **anything inside the dev container ma
 | The persistent store | Code in the container | The dev container's start-up script, such as the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh) |
 | Processes and files inside the container | Code in the container | The [runtime constraints](dev-container.md#runtime-constraints) |
 | The IDE's remote session | Code in the container (server side) | The IDE |
+| `container: runtime` suggestions (limits, environment, tmpfs, features) | The project, as merged into your settings file | `check_runtime` in [`settings_file.rs`](../../rust/host/config/src/config/settings_file.rs); [`suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py); `apply_suggestions` in [`compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py) |
 
 
 ## Summary
@@ -45,6 +46,7 @@ This analysis starts from one assumption: **anything inside the dev container ma
 | [DEV-14](#dev-14-unbounded-writable-storage) | Unbounded writable storage | Low | Open |
 | [DEV-15](#dev-15-the-project-chooses-shared-image-tags) | The project chooses shared image tags | Medium | Open |
 | [DEV-16](#dev-16-the-persistent-store-outlives-the-session) | The persistent store outlives the session | Medium | Open |
+| [DEV-17](#dev-17-the-project-suggests-runtime-options) | The project suggests runtime options | Medium | Mitigated |
 
 
 ## Background: how container ids reach the host
@@ -251,12 +253,38 @@ What's no longer a risk: the store isn't a host directory, so its contents, the 
 
 **When changing this code:** keep what the container runs, and its own configuration, out of the store, and refresh them from the image on every start.  Keep the default list to state and caches.  Consider showing what a project's container keeps in its store in the review.
 
+### DEV-17: The project suggests runtime options
+
+**Severity:** Medium.  **Status:** Mitigated.
+**Where:** `check_runtime` in [`settings_file.rs`](../../rust/host/config/src/config/settings_file.rs) and `parse_container` in [`project.rs`](../../rust/host/config/src/config/project.rs); [`suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py) and [`seed.py`](../../py/src/dist_bin/surf_scoter_lib/pull/seed.py); `apply_suggestions` in [`compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py); the runtime node in [`analyze.py`](../../py/src/dist_bin/surf_scoter_lib/pull/analyze.py).
+
+A project file's `container: runtime` suggests values for the `dev` service: the limits, `read-only-root`, environment variables, size-limited `tmpfs` mounts, and features, by the name they provide (`gpu`).  What reaches the compose file can widen the container's access:
+
+* **Features grant host resources.**  A suggested `gpu` maps to a feature that adds devices (the distribution's `gpu-nvidia` and `gpu-cdi`, at risk level 8.0).
+* **Environment variables change what programs load.**  `LD_PRELOAD` or a CA bundle variable could change how the container's own tools behave, or which certificates they trust.
+* **Limits and declined hardening weaken defences in depth.**  A large `pids-limit` or `shm-size` gives a runaway or hostile process more room, and declining `read-only-root` keeps the root file system writable.
+* **Merge fatigue.**  A project that changes its suggestions often trains the developer to approve each pull without reading it, as with any review.
+
+How it's held:
+
+* **Only typed values come from a project.**  The generator checks every value's shape.  It refuses any key but the settings file's own, so there's no raw compose, no devices, capabilities, mounts or ports, and no choice of variant.  It also refuses a `$` in any text.
+* **Suggestions never reach a run directly.**  Seeding writes them into your settings file, below its marker line, and the review shows the result. Only approval stores it.
+* **Features are only the installation's own.**  A suggested feature maps to a feature file on your `compose-search` path, and only when exactly one provides that name.  Otherwise it stays unmapped, and you choose.
+* **Each suggestion is checked on its own.**  At assembly, each one is checked against the `dev` variant's rules.  One outside them is refused and reported, and the rest still apply.  Its findings carry their risk level and name the suggestion, and the policy mode decides whether a run goes ahead.
+* **Your settings win.**  Your own values, and `declined`, override any suggestion.
+* **The review lists every suggestion.**  For each one it shows what became of it (applied, yours, declined, unmapped or refused) and how it changed since the last merge.
+
+**Red team:** suggest `environment: {LD_PRELOAD: /x.so}`, a feature name two features provide, and a `cpus` beyond the variant's range.  Check the review, and the compose file a run writes.  Try a `$` in a value, a key outside the schema (`devices`, `cap_add`), and a hand edit below the marker line.
+
+**When changing this code:** keep the project's schema typed and small: a new suggestion key needs a settings file key, a rule in the `dev` variant, and a row in the review.  Never let a suggestion choose a variant, add a feature file, or name a host path.  Keep each suggestion's application separate, so one refusal doesn't hide the others.
+
 
 ## Sensitive code
 
 * [`rust/host/config/src/config/dev_env.rs`](../../rust/host/config/src/config/dev_env.rs): validation of every `dev-env.yaml` value.
 * [`py/src/dist_bin/main_run.py`](../../py/src/dist_bin/main_run.py): everything written to `~/.ssh/config`, `known_hosts`, the compose file and the setup directory, and the image builds.
-* [`py/src/dist_bin/surf_scoter_lib/compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py): the compose file's assembly, its rules, its findings and the frame check.
+* [`py/src/dist_bin/surf_scoter_lib/compose.py`](../../py/src/dist_bin/surf_scoter_lib/compose.py): the compose file's assembly, its rules, its findings, the project's suggestions and the frame check.
+* [`py/src/dist_bin/surf_scoter_lib/suggestions.py`](../../py/src/dist_bin/surf_scoter_lib/suggestions.py) and [`rust/host/config/src/config/settings_file.rs`](../../rust/host/config/src/config/settings_file.rs): the project's suggestions, how they're checked, and how they're written into your settings file.
 * [`py/src/dist_bin/surf_scoter_lib/ssh_config.py`](../../py/src/dist_bin/surf_scoter_lib/ssh_config.py): the SSH configuration writer.
 * [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) (and the variants beside it): the `dev` service's user, capabilities, mounts and limits.
 * [`containers/dev-env/`](../../containers/dev-env/): the base image, start-up script (including what it keeps in the persistent store), `persistent-store.txt` and `sshd_config`.

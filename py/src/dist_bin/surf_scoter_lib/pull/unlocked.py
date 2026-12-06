@@ -2,7 +2,7 @@
 """The unlocked copy: where it is, whether it can be used, and reading it.
 
 `${pull:paths:unlocked-dir}/ENV-ID` holds a configuration for the developer
-to edit: `files/`, and `host.json` beside it (VER-42).  It's never built
+to edit: `files/`, and `host.json` and `settings.yaml` beside it (VER-42).  It's never built
 from where it is: a run, and `scoter lock`, read it as seeding reads a
 source (links, special files and the limits refused), then stage that.
 
@@ -16,7 +16,7 @@ import os
 import stat
 from pathlib import Path
 
-from .. import fileutil, host_file, jdata
+from .. import fileutil, host_file, jdata, settings_file
 from ..err import SurfScoterErr
 from ..user_config import FoundProject, UserConfig
 from ..verified import snapshot
@@ -82,14 +82,20 @@ def check_owned(directory: Path) -> None:
                 )
 
 
-def read(directory: Path, file_name: str, limits: snapshot.SnapshotLimits) -> tuple[snapshot.Snapshot, jdata.DictJsonData | None]:
-    """The unlocked copy at `directory`: its files, as a source snapshot, and its host file, if it has one."""
+def read(
+    directory: Path, file_name: str, limits: snapshot.SnapshotLimits,
+) -> tuple[snapshot.Snapshot, jdata.DictJsonData | None, str | None]:
+    """The unlocked copy at `directory`: its files, as a source snapshot, and its host and settings files, if any."""
     if not (directory / FILES_DIR).is_dir():
         raise UnlockedErr(f"{directory}: your unlocked configuration isn't there; `scoter lock --revert` goes back")
     check_owned(directory)
     source = snapshot.snapshot_source(directory / FILES_DIR, file_name, limits)
     host = directory / host_file.FILE_NAME
-    return source, (host_file.read(host) if os.path.lexists(host) else None)
+    settings = settings_file.read(directory / settings_file.FILE_NAME)
+    # The starter `scoter unlock` writes, untouched, is no settings at all.
+    if settings == settings_file.STARTER:
+        settings = None
+    return source, (host_file.read(host) if os.path.lexists(host) else None), settings
 
 
 def holds_files(directory: Path) -> bool:
