@@ -129,7 +129,7 @@ New releases must pass these gates:
     * Open security issues are fine, if the patch covers at least one security issue.  This allows incremental fixes for security issues as they close, rather than waiting for all fixes to come in.
 * Bump version numbers:
     * [host + generator](rust/host/Cargo.toml) (`workspace.package`)
-    * [client + bridge](rust/container/Cargo.toml) (`workspace.package`)
+    * [client + broker](rust/container/Cargo.toml) (`workspace.package`)
     * [comm library](rust/container/comm/Cargo.toml) (`package`)
     * [Python sources](py/pyproject.toml)
     * [`version.txt`](version.txt)

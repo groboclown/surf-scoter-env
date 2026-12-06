@@ -13,7 +13,7 @@ name = "surf-scoter-scripts"
 description = "The Surf Scoter front end and sub-command scripts."
 license = "MIT"
 requires-python = ">=3.12"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = []
 
 

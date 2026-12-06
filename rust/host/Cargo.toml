@@ -7,7 +7,7 @@ resolver = "3"
 members = ["config", "scoter-host", "gen-scoter-uc"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 
 [workspace.dependencies]
