@@ -98,13 +98,20 @@ def _host_refusal(rules: list[gateway.Rule]) -> str | None:
 
 @dataclass
 class HostRule:
-    """One `[[forward.host]]` table."""
+    """One `[[forward.host]]` table.
+
+    `ports` are TLS ports (`https_ports`: a tunnel's, or an `https` rule's),
+    or with `cleartext`, plain HTTP ones (`http_ports`, an `http` rule's).
+    The proxy covers only the ports a rule names, on its scheme; with none,
+    HTTPS on 443, so the configuration always names them.
+    """
 
     host: str
     intercept: bool
     ports: list[int]
     methods: list[str] = field(default_factory=list)
     allow: list[str] = field(default_factory=list)
+    cleartext: bool = False
 
 
 def host_rules(rules: list[gateway.Rule]) -> list[HostRule]:
@@ -129,7 +136,9 @@ def host_rules(rules: list[gateway.Rule]) -> list[HostRule]:
         merged: dict[frozenset[str], HostRule] = {}
         for rule in group:
             key = frozenset(rule.methods)
-            entry = merged.setdefault(key, HostRule(host, True, [rule.port], sorted(key)))
+            entry = merged.setdefault(
+                key, HostRule(host, True, [rule.port], sorted(key), cleartext=rule.protocol == "http"),
+            )
             # Only an `https` rule carries secrets (the generator's check).
             entry.allow.extend(name for name in rule.secrets if name not in entry.allow)
         out.extend(sorted(merged.values(), key=lambda entry: not entry.methods))
@@ -190,7 +199,8 @@ def config_text(hosts: list[HostRule]) -> str:
         lines += ["", "[[forward.host]]", f"match = {_str(host.host)}"]
         if not host.intercept:
             lines.append("intercept = false")
-        lines.append("ports = [" + ", ".join(str(p) for p in host.ports) + "]")
+        key = "http_ports" if host.cleartext else "https_ports"
+        lines.append(f"{key} = [" + ", ".join(str(p) for p in host.ports) + "]")
         if host.methods:
             lines.append(f"methods = {_strs(host.methods)}")
         if host.allow:

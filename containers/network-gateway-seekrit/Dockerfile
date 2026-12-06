@@ -18,7 +18,7 @@ FROM public.ecr.aws/docker/library/rust:1.100.0-alpine3.24 AS build
 # Fetching by full commit hash, then checking it, means a moved branch or tag
 # upstream can't change what gets built.
 ARG SEEKRIT_REPO=https://github.com/seekritdev/proxy.git
-ARG SEEKRIT_COMMIT=cfec9403c1984b35383fdf774b765e9fcf3730ad
+ARG SEEKRIT_COMMIT=24fe5a0709684db629e026c0f5b798c1dc5ef91e
 
 # git to fetch and patch; musl-dev and a C toolchain to build `ring`.
 RUN apk add --no-cache git musl-dev gcc make

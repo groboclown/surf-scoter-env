@@ -61,7 +61,7 @@ The project only names a secret; you decide whether your store has a value for i
 ### SEEKRIT-2: Secrets in the gateway's memory, and their delivery
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** the inject socket (patch 0002, `src/inject.rs`); [`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/seekrit` tmpfs in the [`gateway/seekrit.yaml`](../../dist-files/defaults/gateway/seekrit.yaml) variant.
+**Where:** the inject socket (patch 0001, `src/inject.rs`); [`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/seekrit` tmpfs in the [`gateway/seekrit.yaml`](../../dist-files/defaults/gateway/seekrit.yaml) variant.
 
 The values (or a seekrit.dev token) reach the gateway only after it starts: `scoter` runs the store's commands on your host, and sends one JSON document on the standard input of `docker exec -i GATEWAY /seekrit-proxy inject`, which passes it over a Unix socket in a private tmpfs to the proxy.  The socket checks that the caller is the gateway's own user, takes one delivery, then is closed and removed: a second `inject` can't swap the values.  The values are never in the gateway's configuration, environment, image or files, nor on any command line, so `docker inspect` and `docker cp` find nothing ([`07-seekrit-gateway`](../../integration-tests/07-seekrit-gateway/run.sh) checks).  Until the delivery, a request with a placeholder is refused with `503`, never forwarded with the placeholder in it.
 
@@ -79,7 +79,7 @@ What's left:
 ### SEEKRIT-3: The interception CA
 
 **Severity:** Medium.  **Status:** Mitigated.
-**Where:** `make_ca`, `private_ancestor` and `gateway_ca_dir` in [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py); `dev-env: runs: network-gateway-mk-ca` and `values: network-gateway-reads-tls` in [`setup.yaml`](../../dist-files/setup.yaml); the CA mounts in [`frame.yaml`](../../dist-files/defaults/frame.yaml); CA loading (patch 0006).
+**Where:** `make_ca`, `private_ancestor` and `gateway_ca_dir` in [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py); `dev-env: runs: network-gateway-mk-ca` and `values: network-gateway-reads-tls` in [`setup.yaml`](../../dist-files/setup.yaml); the CA mounts in [`frame.yaml`](../../dist-files/defaults/frame.yaml); CA loading (patch 0005).
 
 The dev container trusts the run's CA for every host, and the gateway holds its key, so the gateway, or anything that gets the key, can intercept any TLS the container makes, not only the hosts with `https` rules.  The CA is new for each run (EC P-256, 30 days), and removed when the run ends, is killed, or is cleaned up.  The gateway runs as its own user, which can't read a key only you can, so the key it's given is readable by others (mode 644, in a 755 directory), and `scoter run` refuses unless a directory above it is yours alone (the project state directory is, by default).  The certificate has no name constraints: it could sign for any host.
 
@@ -128,15 +128,15 @@ The store decides which values go out, and its `command` entries run on your hos
 seekrit-proxy's own defaults are looser than this gateway needs; the configuration `gateway_seekrit.py` writes, and the patches, make up the difference:
 
 * **Every unlisted host refused** (`unmatched_host_policy = "deny"`); upstream's default passes it through.
-* **`tls` hosts passed through untouched** (`intercept = false`, patch 0003); upstream reads every host with a rule.
-* **Ports** (`ports`, patch 0001): a host only on its rules' ports; upstream allows any.
-* **No secret over plain HTTP** (`plaintext_injection = "refuse"`, patch 0004); upstream fills a placeholder into plain `http://` too.
+* **`tls` hosts passed through untouched** (`intercept = false`, patch 0002); upstream reads every host with a rule.
+* **Ports** (`https_ports`, `http_ports`): a host only on its rules' ports, and over plain HTTP only on an `http` rule's.  Upstream does this for the hosts it reads (since 0.14.0), and with no ports a rule covers HTTPS on 443 alone; patch 0002 does the same for passed-through hosts.  The script names every rule's ports.
+* **No secret over plain HTTP** (`plaintext_injection = "refuse"`, patch 0003); upstream fills a placeholder into plain `http://` too, including one inside a base64 `Authorization: Basic` credential, which the patch's check decodes as upstream's substitution does.
 * **No wildcards**: seekrit-proxy matches names exactly, so the script refuses `*.` rules rather than loosening them.
 * **Rules it can't tell apart refused**: one host with `tls` and `https` rules, with `https` and `http` rules, or read on two ports.
 
 A configuration written by hand, or a patch dropped in a rebase, loses these silently: seekrit-proxy ignores keys it doesn't know.
 
-**Red team:** with each kind of rule, try the other ports, plain HTTP with a placeholder, a CONNECT to a `tls` host expecting the run's certificate, and a subdomain of an allowed host.
+**Red team:** with each kind of rule, try the other ports, plain HTTP with a placeholder (in the path, a header, the body, and a Basic credential), a CONNECT to a `tls` host expecting the run's certificate, and a subdomain of an allowed host.
 
 **When changing this code:** keep each guarantee's test (in the fork, and [`test_gateway_seekrit.py`](../../py/tests/test_gateway_seekrit.py)), and run [`07-seekrit-gateway`](../../integration-tests/07-seekrit-gateway/run.sh) after a rebase.
 
@@ -165,7 +165,7 @@ The image fetches seekrit-proxy's source at a full commit hash, checks it, appli
 ### SEEKRIT-10: What the log holds
 
 **Severity:** Low.  **Status:** Mitigated.
-**Where:** the access log (patch 0005); [`netlog.py`](../../py/src/dist_bin/surf_scoter_lib/netlog.py).
+**Where:** the access log (patch 0004); [`netlog.py`](../../py/src/dist_bin/surf_scoter_lib/netlog.py).
 
 The gateway logs each connection, each request it reads (method, host, port, path, status, and the names of the secrets put in), and each tunnel's bytes, as JSON, for `scoter netlog`.  It never logs a value, a query string or a body (the fork's tests and `07-seekrit-gateway` check).  A path can still hold an identifier.  Everything in the log came from the dev container, so `scoter netlog` cleans every field before showing it, and suggests rules only for well-formed host names.
 

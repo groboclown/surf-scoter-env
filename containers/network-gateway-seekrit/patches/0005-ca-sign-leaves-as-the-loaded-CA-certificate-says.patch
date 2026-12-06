@@ -1,7 +1,7 @@
-From d8a561193d870d7a8327cad8ac6c686d187052fd Mon Sep 17 00:00:00 2001
+From 6f5565c742f5c967a94501434f0c5a9e14e66e75 Mon Sep 17 00:00:00 2001
 From: Groboclown <groboclown@gmail.com>
 Date: Sat, 7 Nov 2026 20:20:26 -0600
-Subject: [PATCH] ca: sign leaves as the loaded CA certificate says
+Subject: [PATCH 5/5] ca: sign leaves as the loaded CA certificate says
 
 Let the forward proxy use a CA made outside it. Loading a CA now builds
 the signing issuer from the certificate on disk, with its own subject
@@ -41,10 +41,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 206 insertions(+), 18 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index e630d94..d3340e8 100644
+index 41cc449..9ad20a4 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -1679,6 +1679,7 @@ dependencies = [
+@@ -1793,6 +1793,7 @@ dependencies = [
   "tokio-rustls",
   "toml",
   "tracing",
@@ -53,7 +53,7 @@ index e630d94..d3340e8 100644
  ]
  
 diff --git a/Cargo.toml b/Cargo.toml
-index d99e28e..5aff3fc 100644
+index 7af7112..dafa6d6 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -76,7 +76,10 @@ futures-util = "0.3"
@@ -69,10 +69,10 @@ index d99e28e..5aff3fc 100644
  # Config (TOML) + resolve response deserialization.
  serde = { version = "1", features = ["derive"] }
 diff --git a/README.md b/README.md
-index 10e20b0..4c7850d 100644
+index 6a48a4b..ed23879 100644
 --- a/README.md
 +++ b/README.md
-@@ -349,7 +349,10 @@ The image reads its config from `/seekrit-proxy.toml` (override with `--config`)
+@@ -381,7 +381,10 @@ The image reads its config from `/seekrit-proxy.toml` (override with `--config`)
  and the token from `SEEKRIT_TOKEN`. For a **sidecar** sharing the workload's
  network namespace, keep the default loopback bind; for a **standalone** container
  pass `--listen 0.0.0.0:<port>`. In forward mode, persist the CA (mount a volume
@@ -85,7 +85,7 @@ index 10e20b0..4c7850d 100644
  ## Build
  
 diff --git a/seekrit-proxy.example.toml b/seekrit-proxy.example.toml
-index 5fc7b5c..7edf217 100644
+index 67b28e1..886c0ed 100644
 --- a/seekrit-proxy.example.toml
 +++ b/seekrit-proxy.example.toml
 @@ -93,6 +93,9 @@ allow = ["EXAMPLE_API_KEY"]

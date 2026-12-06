@@ -1,7 +1,7 @@
-From ee985362785a81d4b4f39204497e4df1df4bfb38 Mon Sep 17 00:00:00 2001
+From 44f90d07c92d6f6f14f97393a3d21733352d6ef8 Mon Sep 17 00:00:00 2001
 From: Groboclown <groboclown@gmail.com>
 Date: Sat, 7 Nov 2026 18:00:37 -0600
-Subject: [PATCH 5/5] forward: access log of connects, requests, and tunnels;
+Subject: [PATCH 4/5] forward: access log of connects, requests, and tunnels;
  JSON log lines
 
 Add an access log on the `seekrit_access` target, at info, for the
@@ -45,20 +45,20 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  Cargo.lock                          |  13 ++
  README.md                           |  30 +++
- src/forward.rs                      | 164 +++++++++++++--
- tests/access_log.rs                 | 313 ++++++++++++++++++++++++++++
+ src/forward.rs                      | 165 ++++++++++++--
+ tests/access_log.rs                 | 326 ++++++++++++++++++++++++++++
  vendor/seekrit-telemetry/Cargo.lock |  32 +++
  vendor/seekrit-telemetry/Cargo.toml |   4 +-
  vendor/seekrit-telemetry/src/imp.rs |   3 +-
  vendor/seekrit-telemetry/src/lib.rs |  40 +++-
- 8 files changed, 583 insertions(+), 16 deletions(-)
+ 8 files changed, 597 insertions(+), 16 deletions(-)
  create mode 100644 tests/access_log.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 6855ca1..e630d94 100644
+index c1b3d76..41cc449 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2196,6 +2196,16 @@ dependencies = [
+@@ -2347,6 +2347,16 @@ dependencies = [
   "web-time",
  ]
  
@@ -75,7 +75,7 @@ index 6855ca1..e630d94 100644
  [[package]]
  name = "tracing-subscriber"
  version = "0.3.23"
-@@ -2206,12 +2216,15 @@ dependencies = [
+@@ -2357,12 +2367,15 @@ dependencies = [
   "nu-ansi-term",
   "once_cell",
   "regex-automata",
@@ -92,10 +92,10 @@ index 6855ca1..e630d94 100644
  
  [[package]]
 diff --git a/README.md b/README.md
-index 812f17d..10e20b0 100644
+index 511d890..6a48a4b 100644
 --- a/README.md
 +++ b/README.md
-@@ -396,3 +396,33 @@ Build with `--no-default-features` to compile telemetry out entirely
+@@ -428,3 +428,33 @@ Build with `--no-default-features` to compile telemetry out entirely
  (+538 KiB in this binary).
  
  Full guide: <https://seekrit.dev/docs/guides/telemetry>
@@ -130,10 +130,10 @@ index 812f17d..10e20b0 100644
 +hold a placeholder's name but never a value. They can still carry identifiers;
 +filter the target out if that matters more than the record.
 diff --git a/src/forward.rs b/src/forward.rs
-index 34f1e42..6862353 100644
+index fd1ec8a..8826522 100644
 --- a/src/forward.rs
 +++ b/src/forward.rs
-@@ -297,7 +297,19 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
+@@ -335,7 +335,19 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
      if req.method() == Method::CONNECT {
          Ok(handle_connect(req, state))
      } else {
@@ -154,7 +154,7 @@ index 34f1e42..6862353 100644
      }
  }
  
-@@ -306,6 +318,7 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
+@@ -344,6 +356,7 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
  /// refuse (unmatched + deny policy).
  fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body> {
      let Some(authority) = req.uri().authority().cloned() else {
@@ -162,7 +162,7 @@ index 34f1e42..6862353 100644
          return text(StatusCode::BAD_REQUEST, "CONNECT requires an authority");
      };
      let host = authority.host().to_ascii_lowercase();
-@@ -321,6 +334,7 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+@@ -359,6 +372,7 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
          state
              .metrics
              .record_request(PLANE_FORWARD, "egress_blocked");
@@ -170,27 +170,29 @@ index 34f1e42..6862353 100644
          return text(StatusCode::FORBIDDEN, &e.to_string());
      }
  
-@@ -328,11 +342,13 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
-     // whatever the unmatched policy: blind-tunnelling a ruled host on another
-     // port would step around that host's rules entirely.
-     if let Some(refusal) = refuse_port(&state, &host, port) {
-+        access_connect(&host, port, "deny", "port_not_allowed");
-         return refusal;
-     }
- 
-     let is_ruled = state.intercepts(&host);
-     if is_ruled {
+@@ -373,9 +387,11 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+         // past them would make the port the way around every one.
+         let transport = Transport::https(port);
+         if !state.permits_transport(&host, transport) {
++            access_connect(&host, port, "deny", Decision::PortNotAllowed.reason());
+             state.note(&host, "CONNECT", Decision::PortNotAllowed.reason(), None);
+             return ForwardReject::Port(transport).into_response(&state);
+         }
 +        access_connect(&host, port, "intercept", "rule");
          // MITM: on upgrade, terminate TLS with a minted cert and serve.
          let st = state.clone();
          let host_c = host.clone();
-@@ -352,13 +368,21 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
-     // A tunnel-only rule (`intercept = false`) allows the host without reading
-     // it, so `unmatched_host_policy = deny` can still name hosts that need no
-     // inspection: no minted cert, no CA trust in the workload, no plaintext here.
--    let tunnel = state.fwd().tunnels(&host) || state.fwd().unmatched == UnmatchedPolicy::Tunnel;
+@@ -401,16 +417,25 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+         // on another port is another service. Never left to the unmatched
+         // policy, which would tunnel it anyway under `tunnel`.
+         let transport = Transport::https(port);
++        access_connect(&host, port, "deny", Decision::PortNotAllowed.reason());
+         state.note(&host, "CONNECT", Decision::PortNotAllowed.reason(), None);
+         return ForwardReject::Port(transport).into_response(&state);
+     }
+-    let tunnel = tunnel_rule || state.fwd().unmatched == UnmatchedPolicy::Tunnel;
 -    if !tunnel {
-+    let reason = if state.fwd().tunnels(&host) {
++    let reason = if tunnel_rule {
 +        Some("tunnel_rule")
 +    } else if state.fwd().unmatched == UnmatchedPolicy::Tunnel {
 +        Some("unmatched_tunnel")
@@ -209,7 +211,7 @@ index 34f1e42..6862353 100644
  
      // Blind-tunnel: never decrypt, just splice bytes to the real host.
      // Never decrypted is not never checked — an unruled host is exactly
-@@ -368,8 +392,31 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+@@ -420,8 +445,31 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
      tokio::spawn(async move {
          match hyper::upgrade::on(req).await {
              Ok(upgraded) => {
@@ -243,7 +245,7 @@ index 34f1e42..6862353 100644
                  }
              }
              Err(e) => debug!("CONNECT upgrade failed: {e}"),
-@@ -378,6 +425,75 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+@@ -430,6 +478,75 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
      established()
  }
  
@@ -316,10 +318,10 @@ index 34f1e42..6862353 100644
 +    resp
 +}
 +
- /// The refusal for a ruled host on a port its rules do not give, if it is one.
- ///
- /// Only hosts with a rule in this file are limited; an unruled host is left to
-@@ -424,7 +540,22 @@ async fn mitm_serve(
+ /// After the CONNECT tunnel is up: TLS-accept with the host's minted cert, then
+ /// serve HTTP over the decrypted stream, injecting into each request.
+ async fn mitm_serve(
+@@ -446,7 +563,22 @@ async fn mitm_serve(
      let svc = service_fn(move |req| {
          let st = state.clone();
          let host = host.clone();
@@ -343,7 +345,7 @@ index 34f1e42..6862353 100644
      });
      http1::Builder::new()
          .serve_connection(TokioIo::new(tls), svc)
-@@ -437,20 +568,21 @@ async fn mitm_serve(
+@@ -459,20 +591,21 @@ async fn mitm_serve(
  /// The gate resolves the name and hands back the addresses it approved, and those
  /// are what get dialled — resolving again here would hand a rebind exactly the
  /// window this is meant to close.
@@ -370,7 +372,7 @@ index 34f1e42..6862353 100644
  }
  
  /// One decrypted HTTPS request on a MITM'd tunnel — inject and forward over TLS.
-@@ -847,7 +979,13 @@ async fn inject_and_forward(
+@@ -877,7 +1010,13 @@ async fn inject_and_forward(
      span.record("http.response.status_code", resp.status().as_u16());
  
      let redactor = crate::redact::for_response(state.config.redaction.as_ref(), &injected, store);
@@ -387,10 +389,10 @@ index 34f1e42..6862353 100644
  /// Build a lookup closure over the request's gate + the secret store
 diff --git a/tests/access_log.rs b/tests/access_log.rs
 new file mode 100644
-index 0000000..0de8062
+index 0000000..b6b6dc0
 --- /dev/null
 +++ b/tests/access_log.rs
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,326 @@
 +//! The `seekrit_access` log, as the real binary writes it with
 +//! `SEEKRIT_LOG_FORMAT=json`.
 +//!
@@ -398,7 +400,7 @@ index 0000000..0de8062
 +//!   1. every line is one JSON object with `timestamp`, `level`, and `target`,
 +//!      and an event's fields at the top level;
 +//!   2. each `CONNECT` decision is logged: intercept, tunnel, and deny, with the
-+//!      reason;
++//!      reason (no rule, or a ruled host on a port its rules don't name);
 +//!   3. each answered request is logged with its plane, method, host, port,
 +//!      path, status, and the *names* of injected secrets;
 +//!   4. a closed tunnel is logged with the bytes it carried;
@@ -541,11 +543,14 @@ index 0000000..0de8062
 +             [forward]\nlisten='{listen}'\nunmatched_host_policy='deny'\n\
 +             ca_cert='{}'\nca_key='{}'\n\
 +             [[forward.host]]\nmatch='localhost'\nallow=['API_KEY']\n\
-+             [[forward.host]]\nmatch='127.0.0.1'\nintercept=false\n\
++             https_ports=[{http_port}]\nhttp_ports=[{http_port}]\n\
++             [[forward.host]]\nmatch='127.0.0.1'\nintercept=false\nhttps_ports=[{tls_port}]\n\
 +             [secrets]\nsource='inject'\nsocket='{}'\n",
 +            ca_cert.display(),
 +            dir.0.join("ca-key.pem").display(),
 +            socket.display(),
++            http_port = http.port(),
++            tls_port = tls.port(),
 +        ),
 +    )
 +    .unwrap();
@@ -629,6 +634,10 @@ index 0000000..0de8062
 +    // A host with no rule.
 +    assert!(agent.get("https://other.test/").send().await.is_err());
 +
++    // A ruled host, and a tunnel-only one, on a port no rule names.
++    assert!(agent.get("https://localhost:1/").send().await.is_err());
++    assert!(agent.get("https://127.0.0.1:1/").send().await.is_err());
++
 +    // Give the tunnel's close event a moment, then stop the proxy.
 +    tokio::time::sleep(Duration::from_millis(300)).await;
 +    let mut child = proxy.0.take().unwrap();
@@ -683,6 +692,12 @@ index 0000000..0de8062
 +    let deny = find(&|l| l["event"] == "connect" && l["action"] == "deny");
 +    assert_eq!(deny["host"], "other.test");
 +    assert_eq!(deny["reason"], "no_rule");
++    for host in ["localhost", "127.0.0.1"] {
++        let port = find(&|l| {
++            l["event"] == "connect" && l["action"] == "deny" && l["host"] == host && l["port"] == 1
++        });
++        assert_eq!(port["reason"], "port_not_allowed", "{host}");
++    }
 +
 +    // 3. Requests, with injected names and no query string.
 +    let plain = find(&|l| l["event"] == "request" && l["plane"] == "http");
@@ -705,7 +720,7 @@ index 0000000..0de8062
 +    assert!(closed["bytes_down"].as_u64().unwrap() > 0, "{closed:?}");
 +}
 diff --git a/vendor/seekrit-telemetry/Cargo.lock b/vendor/seekrit-telemetry/Cargo.lock
-index 2632c34..b325103 100644
+index a1de6e2..fb8e212 100644
 --- a/vendor/seekrit-telemetry/Cargo.lock
 +++ b/vendor/seekrit-telemetry/Cargo.lock
 @@ -692,6 +692,19 @@ dependencies = [
