@@ -124,15 +124,28 @@ jobs:
           python3 --version
 
       - name: Install podman-compose (Podman)
-        # `podman compose` runs an external provider; this one needs no socket.
-        # pipx (in the image) keeps it in its own environment, on the PATH.
+        # `podman compose` runs an external provider.  Left to choose, Podman
+        # takes Docker's `docker-compose` plugin (in the image), which needs
+        # Podman's API socket; podman-compose needs none, and is what the
+        # tests are run with elsewhere.  pipx (in the image) keeps it in its
+        # own environment, on the PATH, and the user's containers.conf makes
+        # it the provider (the tests run the tool with this HOME).
         if: env.IT_CONTAINER_TOOL == 'podman'
-        run: pipx install podman-compose
+        run: |
+          pipx install podman-compose
+          mkdir -p "${HOME}/.config/containers"
+          printf '[engine]\ncompose_providers = ["%s"]\n' "$( command -v podman-compose )" \
+            >> "${HOME}/.config/containers/containers.conf"
+          cat "${HOME}/.config/containers/containers.conf"
 
       - name: Show the container tool
         run: |
           "${IT_CONTAINER_TOOL}" --version
-          "${IT_CONTAINER_TOOL}" compose version
+          "${IT_CONTAINER_TOOL}" compose version 2>&1 | tee "${RUNNER_TEMP}/compose-version"
+          if [ "${IT_CONTAINER_TOOL}" = podman ] && ! grep -q 'podman-compose' "${RUNNER_TEMP}/compose-version"; then
+            echo "::error::podman compose doesn't run podman-compose"
+            exit 1
+          fi
 
       - name: make integration-test-${{ matrix.test }}
         run: make "integration-test-${{ matrix.test }}"
