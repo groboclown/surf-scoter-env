@@ -92,7 +92,7 @@ For example, the `docker: runs: build` line above contains:
 ${exec} build -t {x:tag} -f {x:dockerfile} {x:dir}
 ```
 
-Here, the reference placement will turn the `${exec}` into the location of the docker executable (from `docker: programs: exec`).  But the tool also needs to provide the tag for the constructed image, the location of the Dockerfile, and the directory in which it should run.  For that, the tool replaces `{x:tag}`, `{x:dockerfile}`, and `{x:dir}` (respectively) with the corresponding value.  If the tool doesn't provide one of those, then it goes into the called program without modification.
+Here, the reference placement will turn the `${exec}` into the location of the docker executable (from `docker: programs: exec`).  But the tool also needs to provide the tag for the constructed image, the location of the Dockerfile, and the directory in which it should run.  For that, the tool replaces `{x:tag}`, `{x:dockerfile}`, and `{x:dir}` (respectively) with the corresponding value.  If the tool doesn't provide one of those, then it goes into the called program without modification.  The exception is a cmdlet's commands (see [Interactive cmdlets](#interactive-cmdlets)), where a `{x:NAME}` without a value is an error.
 
 Why the `x:` prefix?  It seems like it won't collide with other CLI tools.
 
@@ -115,6 +115,7 @@ Surf Scoter expects some sections to exist in order to operate:
 * `docker` - how to work with a container service on your computer.
 * `python` - how to run Python scripts.
 * [`*-vcs:`](#version-control-roots) - defines how to work with a version control system, like Git or Subversion.
+* [`*-cmdlet:`](#interactive-cmdlets) - a command for `scoter interactive`, such as `listen` to forward a port into the dev container.
 * `verification` - security measures for finding problems with projects or system configuration files.  Be careful when modifying this, as it will change your security profile.  Also, see [how this checks project files](#project-file-and-egress-host-checks).
 
 Additionally, the [`scoter` section](#the-scoter-section) has very special rules around it.
@@ -137,6 +138,40 @@ The `scoter` section has the unique trait where the tool fills in the `paths` th
 * `cwd` - the directory the tool was run in.
 * `project-id` (a value, not a path) - the project's id: the project directory's name (lower-cased, with anything but letters, digits and `-` made `-`, at most 32 characters) and the first 12 hex digits of the SHA-256 of its canonical path, such as `client-3f9a0b1c2d4e`.  The same project directory always gets the same id; another clone gets another.  It names the project's directory in the verified store, the default project state directory (`project-state: paths: project-state-dir`), and the default persistent store (`project-state: values: persistent-store-volume`).  Not set without a project.
 * `project-branch` (a value) - the branch checked out, from the project's VCS section's `runs: current-branch` (below), which `scoter` runs and gives to `gen-scoter-uc --project-branch`.  The project chooses its branch names, so it's made safe as one path part: only letters, digits, `.`, `_` and `-` are kept, each run of anything else made one `-` (`feature/x` becomes `feature-x`), `.` and `-` trimmed from the ends, and at most 64 characters.  Not set without a project, outside a repository, or when the VCS can't tell; a path that refers to it then has no value.  `--universal` carries it over while the project stays the same.
+
+### Interactive cmdlets
+
+`scoter interactive` (see [the interactive shell](interactive.md)) runs the commands your setup declares, each a section named `NAME-cmdlet` for the command `NAME`.  A cmdlet whose name is one of the shell's built-in commands (`help`, `exit`, `list-vars`, `ifz`, `ifn`, `list-jobs`, `kill`, `wait-env`) is skipped, as is one with a problem, and the shell says why as it starts.  The distribution's setup has three:
+
+* `listen` forwards a port into the dev container, as a background job: `listen 9091 9090`.
+* `run` runs `scoter run` as a background job, so the same session can forward ports to the environment it starts, and tear it all down at once.
+* `kill-env` runs `scoter kill`.  It isn't named `kill`, which stops one of the session's jobs.
+
+A cmdlet runs one of two kinds of command:
+
+* `runs: exec`: a command on this computer.  Its `{x:NAME}` values come from the arguments typed and from the built-in values below.  `value-lists: arguments` names its positional arguments, in order; `NAME=VALUE` gives any of its values by name, in any order.  For the distribution's `listen`, `listen 9091 9090` and `listen host-port=9091 container-port=9090` are the same.  To give a positional argument that has an `=`, start it with `=` (`=a=b` is `a=b`), or quote it (`'a=b'`).
+* `values: sub-command`: a Surf Scoter sub-command, such as `run`, which runs with the session's universal configuration file.  It's given `runs: args` (if the cmdlet has it, with `{x:NAME}` built-in values filled in), then the words typed, as they are: `run --policy-mode warn`.
+
+Its other settings:
+
+* `values: mode`: `foreground` (the default), which the shell waits for, with the terminal; or `background`, a job, whose output the shell passes on with its job id (`[2] ...`).
+* `values: stop-signal`: how `kill`, and the end of the session, stop it as a job: `TERM` (the default), `INT`, `HUP` or `KILL`, sent to the job and everything it started.  `scoter run` tears its environment down on `INT`.
+* `values: stop-timeout-seconds`: how long a job is given to end once it's told to stop, before it's killed: 5 by default.
+* `runs: kill`: a command that stops it as a job, in place of the signal, given `{x:pid}` (its process id), `{x:job-id}`, and its other values.
+* `values: description`: its line in `help`'s list.  `values: help`: what `help NAME` shows.  As in any value, write `$${` for a `${` (see [References](#references)).
+
+The built-in values can't be given as arguments.  `{x:universal}` is the session's universal configuration file.  The rest come from the running environment's record: the one `scoter interactive --host` names, or else the project's only one.  They're read when a command needs one, so a session can start before its environment does:
+
+| Value | What it is | Set while `scoter run` builds it? |
+|---|---|---|
+| `{x:container-host}` | the environment's `Host` in the SSH configuration, and its dev container's name | yes |
+| `{x:ssh-port}`, `{x:ssh-user}` | the dev container's sshd port and user | yes |
+| `{x:project-dir}` | the project directory | yes |
+| `{x:project-id}` | the project's id, `${scoter:project-id}` | no |
+| `{x:container}`, `{x:firewall-container}`, `{x:gateway-container}` | the containers' names | no |
+| `{x:project-clone-dir}`, `{x:resources-dir}`, `{x:compose-file}` | the run's project clone, resources directory and compose file | no |
+
+`scoter run` records its environment in two steps.  As it starts, it reserves the environment's name and SSH port, which `scoter kill` lists as "reserved".  Then, once it has built the images, the clone and the run's files, which can take minutes, it records the whole environment and starts its containers.  Until then, a command that needs a value it doesn't have yet isn't run, and says so.  `wait-env` waits for the whole record, and then for the dev container to run.
 
 ### Version control roots
 
@@ -298,7 +333,8 @@ The tools use these sections:
     * `values: max-file-size` and `max-snapshot-size`: the largest file, and the most for all of a configuration's files, that the tools read from a project or keep in the store, in bytes.  The defaults are 16 MB and 256 MB.  A project over either can't be pulled.
     * `values: review-notice-first-days`, `review-notice-every-days`, `review-warn-days` and `review-expire-days`: the review timers; see [The `pull:` section](#the-pull-section).
 * `ssh`: the SSH client used to connect to the development container.
-    * `programs: exec`: the program, normally `ssh`.
+    * `programs: ssh` and `keygen`: the programs, normally `ssh` and `ssh-keygen`.
+    * `runs: tunnel-port`: forwards a port on this computer (`{x:host-port}`) to one in the dev container (`{x:container-port}`), through the environment's `Host` (`{x:container-host}`): the `listen` cmdlet's command (see [Interactive cmdlets](#interactive-cmdlets)).  Its local end listens on `127.0.0.1` only, whatever your SSH configuration's `GatewayPorts` says, so other computers can't reach the dev container through it.  It's a [guarded setting](#guarded-settings).
     * `paths: home`: your SSH directory, normally `~/.ssh`.
     * `paths: config-file`: the SSH configuration file each run adds its environment's `Host` entry to.
     * `paths: key-file`: the private key used to connect to the container.
@@ -502,7 +538,7 @@ A configuration with a refused egress rule or file can't be approved: change it 
 
 ## Guarded Settings
 
-Some settings keep the tools' protections in place: `-E` on the Python scripts (so a project's `PYTHONPATH` stays out), `--no-local` on the project's clone, Git's `drop-env`, the network gateway and its configuration, where the store and the project state are, the review's checks.  The defaults mark them, in `verification: value-lists: guarded`, as `section:kind:key` (`*` for every key of a kind), and `scoter user-setup` and the review list each one your setup file changes, with the default beside it:
+Some settings keep the tools' protections in place: `-E` on the Python scripts (so a project's `PYTHONPATH` stays out), `--no-local` on the project's clone, Git's `drop-env`, the network gateway and its configuration, how the tools reach the dev container (`ssh: runs: proxy-command` and `tunnel-port`), where the store and the project state are, the review's checks.  The defaults mark them, in `verification: value-lists: guarded`, as `section:kind:key` (`*` for every key of a kind), and `scoter user-setup` and the review list each one your setup file changes, with the default beside it:
 
 ```
 Your setup changes these guarded settings; check each is what you want:

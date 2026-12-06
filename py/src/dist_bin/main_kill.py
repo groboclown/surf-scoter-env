@@ -12,7 +12,7 @@ entry in the running environments file, and
 import enum
 import os
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from subprocess import SubprocessError  # nosec B404  # We know the security implications
 
@@ -29,6 +29,7 @@ from surf_scoter_lib import (
 )
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.err import SurfScoterErr
+from surf_scoter_lib.running_env import choose_environment
 from surf_scoter_lib.user_config import Capture, OnError
 from surf_scoter_lib.verified import remove
 
@@ -158,43 +159,6 @@ def run_kill(
         except (OSError, SurfScoterErr) as err:
             print(f"Couldn't remove the ssh entries for {env.host}: {err}", file=sys.stderr)
     return 0
-
-
-def choose_environment(
-    config: UserConfig, envs: ActiveEnvironmentSet, host: str | None,
-) -> EnvironmentDesc | None:
-    """The environment `host`, or the project's only one; None, having said why."""
-    if host:
-        env = envs.get_environ_by_host(host)
-        if env is None:
-            print(f"No environment `{host}` is running.", file=sys.stderr)
-            _list(envs.environs.values())
-        return env
-    found = config.found_project()
-    project = None if found is None or found.found_by == "start" else found.project_dir
-    if project is None:
-        print("There's no project here: give the environment with --host.", file=sys.stderr)
-        _list(envs.environs.values())
-        return None
-    found = envs.environs_for_project(str(project))
-    if len(found) == 1:
-        return found[0]
-    if not found:
-        print("No environment is running for this project.", file=sys.stderr)
-        _list(envs.environs.values())
-    else:
-        print("More than one environment is running for this project: give one with --host.", file=sys.stderr)
-        _list(found)
-    return None
-
-
-def _list(envs: Iterable[EnvironmentDesc]) -> None:
-    listed = list(envs)
-    if listed:
-        print("Running environments:", file=sys.stderr)
-    for env in listed:
-        what = "running" if env.suc else "reserved"
-        print(f"  {env.host}  {what}  {env.project_dir or '-'}  since {env.created_at}", file=sys.stderr)
 
 
 def _fetch(config: UserConfig, env: EnvironmentDesc, branch: str) -> bool:

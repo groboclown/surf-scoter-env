@@ -11,7 +11,7 @@ this gives it again, with the configuration the environment runs.
 import sys
 from collections.abc import Sequence
 
-from main_kill import SUC_COPY_DIR, choose_environment
+from main_kill import SUC_COPY_DIR
 from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
@@ -20,6 +20,7 @@ from surf_scoter_lib import (
 )
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
+from surf_scoter_lib.running_env import choose_environment
 
 # scoter-host's copy of the configuration, in `SUC_COPY_DIR/HOST` (as `main_run.py` has it).
 SUC_COPY_FILE = "suc.json"

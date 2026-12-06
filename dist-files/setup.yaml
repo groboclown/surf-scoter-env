@@ -9,11 +9,21 @@
 ssh:
     programs:
         keygen: ssh-keygen
+        ssh: ssh
     runs:
         mk-key: ${keygen} -t ed25519 -N "" -f ${key-file}
         mk-host-key: ${keygen} -t ed25519 -N "" -f {x:host-key-file}
         remove-known-host: ${keygen} -R {x:host} -f ${known-hosts}
         proxy-command: ${docker:exec} exec -i %h socat STDIO TCP:127.0.0.1:{x:port}
+        tunnel-port:
+            # Tunnel connections from the host into the dev-env container
+            # (the `listen` cmdlet).  The local end listens on this computer
+            # only, whatever your ssh configuration's `GatewayPorts` says.
+            - ${ssh}
+            - -N
+            - -L
+            - "127.0.0.1:{x:host-port}:127.0.0.1:{x:container-port}"
+            - "{x:container-host}"
     paths:
         home: ~/.ssh
         key-file: ${home}/scoter-dev-container
@@ -33,6 +43,105 @@ ssh:
         # them on their own, even with `--force`.  Only blocks the tools wrote
         # (marked "Surf Scoter environment") are touched.
         config-cleanup: ask
+
+# The commands of `scoter interactive` (docs/interactive.md): each
+# `NAME-cmdlet` section is the command NAME.  See "Interactive cmdlets" in
+# docs/system-config-file.md.  A cmdlet runs one of:
+#   * `runs: exec`, a command on this computer, with `{x:NAME}` filled in from
+#     the arguments typed (`value-lists: arguments` names the positional ones,
+#     in order; `NAME=VALUE` gives any by name) and the built-in values, such
+#     as `{x:container-host}`, the running environment's ssh `Host`;
+#   * `values: sub-command`, a Surf Scoter sub-command, with the session's
+#     configuration, then `runs: args` (if any), then the words typed.
+# `values: mode` is `foreground` (the default) or `background`, a job that
+# `kill` and the session's end stop with `values: stop-signal` (TERM, INT, HUP
+# or KILL; TERM by default), or its own `runs: kill` (with `{x:pid}`), then
+# kill if it hasn't ended in `values: stop-timeout-seconds` (5 by default).
+# `values: description` is its line in `help`, and `values: help` its text
+# for `help NAME`.
+listen-cmdlet:
+    runs:
+        exec: ${ssh:tunnel-port}
+        # If special termination is needed:
+        # kill: /usr/bin/kill -9 {x:pid}
+    values:
+        description: Open a port to forward into the dev environment.
+        help: |
+            Usage: listen LOCAL_PORT ENV_PORT
+               or: listen host-port=LOCAL_PORT container-port=ENV_PORT
+            Open a local port LOCAL_PORT that forwards incoming requests to the
+            dev container's ENV_PORT, until it's stopped (`kill JOB-ID`).
+        mode: background
+    value-lists:
+        arguments:
+            - host-port
+            - container-port
+
+run-cmdlet:
+    values:
+        sub-command: run
+        description: Start the project's dev environment (`scoter run`) as a job.
+        help: |
+            Usage: run [OPTION ...]
+            Run `scoter run OPTION ...` as a background job; `kill JOB-ID`, or
+            the session's end, stops and tears down the environment.  It has no
+            terminal to ask at, so with `dev-env: values: policy-mode: prompt`,
+            a risky setting stops it; give `--policy-mode warn` to run anyway.
+            `wait-env` waits for its container to run.
+        mode: background
+        # `scoter run` tears its environment down on Ctrl-C (SIGINT), which
+        # can take minutes.
+        stop-signal: INT
+        stop-timeout-seconds: 300
+
+kill-env-cmdlet:
+    values:
+        sub-command: kill
+        description: Stop a dev environment left running (`scoter kill`).
+        help: |
+            Usage: kill-env [OPTION ...]
+            Run `scoter kill OPTION ...`.  (`kill` stops one of this session's
+            jobs, such as a `run`.)
+
+put-cmdlet:
+    runs:
+        exec: ${docker:put-file}
+    values:
+        description: Copy a local file into the dev container.
+        help: |
+            Usage: put LOCAL_FILE HOST_PATH
+            Copies the LOCAL_FILE, from your local computer, into the HOST_PATH
+            of the dev container.  If the HOST_PATH is a directory, then this
+            copies the local file into that directory, preserving the
+            original filename.
+    value-lists:
+        arguments:
+            - host-file
+            - container-path
+
+get-cmdlet:
+    runs:
+        exec: ${docker:pull-file}
+    values:
+        description: Export a file from the dev container.
+        help: |
+            Usage: get HOST_FILE LOCAL_PATH
+            Copies the HOST_FILE from the dev container into the LOCAL_PATH
+            of your local computer.  If the LOCAL_PATH is a directory, then
+            this copies the local file into that directory, preserving the
+            original filename.
+    value-lists:
+        arguments:
+            - container-file
+            - host-path
+
+netlog-bg-cmdlet:
+    values:
+        sub-command: netlog
+        description: Logs the network traffic in the background.
+        help: |
+            Usage: netlog [OPTION ...]
+            Run `scoter netlog OPTION ...` in the background.
 
 docker:
     programs:
@@ -82,6 +191,16 @@ docker:
         create-volume: ${exec} volume create {x:name}
         remove-volume: ${exec} volume rm {x:name}
         list-volumes: ${exec} volume ls --quiet --filter name=^{x:prefix}
+        put-file:
+            - ${exec}
+            - cp
+            - "{x:host-file}"
+            - "{x:container-path}"
+        pull-file:
+            - ${exec}
+            - cp
+            - "{x:container-file}"
+            - "{x:host-path}"
 
 # The Python interpreter that runs the sub-command scripts (the distribution's
 # `bin/main_*.py`).  To give the scripts installed libraries, point `exec` at a
@@ -953,6 +1072,9 @@ verification:
             - docker:runs:exec-stdin
             # How the tools reach the container.
             - ssh:runs:proxy-command
+            # The `listen` cmdlet's port forward: its local end listens on
+            # this computer only.
+            - ssh:runs:tunnel-port
             - docker:runs:broker
             # Which file the build reads: the one the review checked.
             - docker:runs:build
