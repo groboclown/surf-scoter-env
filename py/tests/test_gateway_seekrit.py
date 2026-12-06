@@ -73,7 +73,7 @@ class TranslateTest(unittest.TestCase):
         """`tls` on an allowed port: passed through untouched, only on its ports."""
         _, config, enforced = _translate(_rule("pypi.org"))
         self.assertEqual(enforced, ["pypi.org"])
-        self.assertEqual(_hosts(config), [{"match": "pypi.org", "intercept": False, "ports": [443]}])
+        self.assertEqual(_hosts(config), [{"match": "pypi.org", "intercept": False, "https_ports": [443]}])
 
     def test_https_is_intercepted(self) -> None:
         """`https`: read, with its methods, and its secrets allowed."""
@@ -81,16 +81,16 @@ class TranslateTest(unittest.TestCase):
             _rule("api.github.com", "https", methods=["GET"], secrets=["GITHUB_TOKEN"]),
         )
         self.assertEqual(_hosts(config), [{
-            "match": "api.github.com", "ports": [443], "methods": ["GET"], "allow": ["GITHUB_TOKEN"],
+            "match": "api.github.com", "https_ports": [443], "methods": ["GET"], "allow": ["GITHUB_TOKEN"],
         }])
 
     def test_http_never_gets_secrets(self) -> None:
-        """`http`: read, with its methods, never an allow list."""
+        """`http`: read on its cleartext port, with its methods, never an allow list."""
         _, config, _ = _translate(
             _rule("mirror.example.com", "http", port=80, methods=["GET"]),
             ports=frozenset({80, 443}),
         )
-        self.assertEqual(_hosts(config), [{"match": "mirror.example.com", "ports": [80], "methods": ["GET"]}])
+        self.assertEqual(_hosts(config), [{"match": "mirror.example.com", "http_ports": [80], "methods": ["GET"]}])
 
     def test_wildcards_refused(self) -> None:
         """The gateway matches names exactly, so a wildcard is refused, whatever the protocol."""
@@ -144,7 +144,7 @@ class TranslateTest(unittest.TestCase):
         _, config, _ = _translate(
             _rule("a.example.com"), _rule("a.example.com", port=8443), ports=frozenset({443, 8443}),
         )
-        self.assertEqual(_hosts(config), [{"match": "a.example.com", "intercept": False, "ports": [443, 8443]}])
+        self.assertEqual(_hosts(config), [{"match": "a.example.com", "intercept": False, "https_ports": [443, 8443]}])
 
     def test_rules_for_one_host(self) -> None:
         """Rules with the same methods merge, with all their secrets; narrower ones come first."""
@@ -154,8 +154,8 @@ class TranslateTest(unittest.TestCase):
             _rule("api.example.com", "https", methods=["GET", "HEAD"], secrets=["READ_KEY", "OTHER"]),
         )
         self.assertEqual(_hosts(config), [
-            {"match": "api.example.com", "ports": [443], "methods": ["GET", "HEAD"], "allow": ["READ_KEY", "OTHER"]},
-            {"match": "api.example.com", "ports": [443], "allow": ["ANY_KEY"]},
+            {"match": "api.example.com", "https_ports": [443], "methods": ["GET", "HEAD"], "allow": ["READ_KEY", "OTHER"]},
+            {"match": "api.example.com", "https_ports": [443], "allow": ["ANY_KEY"]},
         ])
 
     def test_text_is_quoted(self) -> None:

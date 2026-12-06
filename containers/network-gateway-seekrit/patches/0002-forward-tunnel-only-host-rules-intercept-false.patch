@@ -1,7 +1,7 @@
-From c1a72cf1a6d8794472347af039b7c43eabebc414 Mon Sep 17 00:00:00 2001
+From 4a8dcb6655057ff370968e9faf5fe8de75dc4e88 Mon Sep 17 00:00:00 2001
 From: Groboclown <groboclown@gmail.com>
 Date: Sat, 7 Nov 2026 17:32:47 -0600
-Subject: [PATCH 3/5] forward: tunnel-only host rules (intercept = false)
+Subject: [PATCH 2/5] forward: tunnel-only host rules (intercept = false)
 
 Add `intercept = false` to `[[forward.host]]`. A CONNECT to such a host
 is spliced straight through by the existing blind tunnel: no leaf
@@ -29,26 +29,33 @@ What it prevents:
   unmatched policy: the rule allows an opaque tunnel, not a request the
   proxy would have to read.
 
-The egress gate still checks the addresses a tunnel host resolves to,
-and a tunnel rule's `ports` limit it like any other rule's.
+- Reaching a tunnel host on any port. A tunnel rule takes `https_ports`
+  (the CONNECT ports), with the same default as an intercepting rule:
+  443 alone when absent. A tunnel host on another port is refused at
+  CONNECT with the intercepting rules' `port_not_allowed` refusal,
+  whatever the unmatched policy, and `http_ports` on a tunnel rule is a
+  config error, since a tunnel is never a cleartext request. A host's
+  tunnel rules give it the union of their ports.
+
+The egress gate still checks the addresses a tunnel host resolves to.
 Startup logs the number of tunnel hosts; the example config documents
 the option.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- seekrit-proxy.example.toml |  10 ++
- src/config.rs              |  40 +++++
- src/forward.rs             |  58 ++++---
+ seekrit-proxy.example.toml |  12 ++
+ src/config.rs              |  63 ++++++-
+ src/forward.rs             |  65 +++++--
  src/main.rs                |   2 +-
- tests/tunnel.rs            | 312 +++++++++++++++++++++++++++++++++++++
- 5 files changed, 400 insertions(+), 22 deletions(-)
+ tests/tunnel.rs            | 363 +++++++++++++++++++++++++++++++++++++
+ 5 files changed, 483 insertions(+), 22 deletions(-)
  create mode 100644 tests/tunnel.rs
 
 diff --git a/seekrit-proxy.example.toml b/seekrit-proxy.example.toml
-index ec2e661..46c606f 100644
+index 440917a..4461697 100644
 --- a/seekrit-proxy.example.toml
 +++ b/seekrit-proxy.example.toml
-@@ -104,6 +104,16 @@ allow = ["EXAMPLE_API_KEY"]
+@@ -110,6 +110,18 @@ allow = ["EXAMPLE_API_KEY"]
  # [[forward.host]]
  # match = "api.example.com"
  # methods = ["GET"]                   # reads are fine, but carry no credential
@@ -58,64 +65,79 @@ index ec2e661..46c606f 100644
 +# # for it, and the proxy never sees its plaintext. This is how to allow a host
 +# # under unmatched_host_policy = "deny" when it needs no secrets and no
 +# # operation constraints. It cannot have allow, methods, or paths, and a host
-+# # cannot be both tunnelled and intercepted. Plain http:// to it is refused.
++# # cannot be both tunnelled and intercepted. Plain http:// to it is refused, so
++# it takes https_ports (the CONNECT ports; 443 when absent) but no http_ports.
 +# [[forward.host]]
 +# match = "registry.example.com"
 +# intercept = false
++# https_ports = [443]
  
  # ---------------------------------------------------------------------------
  # Where the rules come from.
 diff --git a/src/config.rs b/src/config.rs
-index 5d4d09e..51b4b6c 100644
+index fd7a39c..5e25c08 100644
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -124,6 +124,10 @@ struct RawHostRule {
-     paths: Vec<String>,
+@@ -35,7 +35,7 @@
+ //! ceiling — while the churny part (rules and credentials) moves to the UI. See
+ //! `docs/agent-access-governance.md`.
+ 
+-use std::collections::BTreeSet;
++use std::collections::{BTreeMap, BTreeSet};
+ use std::net::SocketAddr;
+ use std::time::Duration;
+ 
+@@ -131,6 +131,11 @@ struct RawHostRule {
+     http_ports: Vec<u16>,
      #[serde(default)]
      label: Option<String>,
 +    /// `false` makes this a tunnel-only rule: the host is reachable through
-+    /// `CONNECT`, spliced through without TLS interception. Absent = `true`.
++    /// `CONNECT` on its `https_ports` (443 when absent), spliced through
++    /// without TLS interception. Absent = `true`.
 +    #[serde(default)]
 +    intercept: Option<bool>,
-     /// The ports this host may be reached on, for `CONNECT` and plain HTTP
-     /// alike. Absent = any port.
-     #[serde(default)]
-@@ -522,6 +526,11 @@ pub struct ForwardConfig {
+ }
+ 
+ #[derive(Debug, Deserialize)]
+@@ -525,6 +530,27 @@ pub struct ForwardConfig {
      /// there the intercepted hosts come from the published policy, which is the
      /// whole point: adding an upstream must not mean editing local TOML.
      pub rules: Option<RuleSet>,
 +    /// Hosts allowed through a blind `CONNECT` tunnel without interception
-+    /// (`intercept = false`). Kept apart from `rules` on purpose: those are what
-+    /// the proxy decrypts, and the policy engine must never mistake a tunnel
-+    /// host for one it may read. Empty in server mode.
-+    pub tunnel_hosts: BTreeSet<String>,
-     /// The ports each host's rules allow, for hosts whose rules say `ports`.
-     /// A host absent here may be reached on any port. Every rule naming one
-     /// host must agree, so this is per host rather than per rule.
-@@ -529,6 +538,12 @@ pub struct ForwardConfig {
- }
- 
- impl ForwardConfig {
++    /// (`intercept = false`), with the ports each may be reached on (the union
++    /// of its tunnel rules' `https_ports`). Kept apart from `rules` on purpose:
++    /// those are what the proxy decrypts, and the policy engine must never
++    /// mistake a tunnel host for one it may read. Empty in server mode.
++    pub tunnel_hosts: BTreeMap<String, BTreeSet<u16>>,
++}
++
++impl ForwardConfig {
 +    /// True if `host` has a tunnel-only rule.
 +    pub fn tunnels(&self, host: &str) -> bool {
 +        self.tunnel_hosts
-+            .contains(&host.trim().to_ascii_lowercase())
++            .contains_key(&host.trim().to_ascii_lowercase())
 +    }
 +
-     /// True if the rules for `host` allow `port`: always, for a host whose
-     /// rules do not say `ports` (or that has no rule here at all).
-     pub fn permits_port(&self, host: &str, port: u16) -> bool {
-@@ -1522,6 +1537,7 @@ impl ForwardConfig {
++    /// True if `host` has a tunnel-only rule that covers `port`.
++    pub fn tunnel_permits(&self, host: &str, port: u16) -> bool {
++        self.tunnel_hosts
++            .get(&host.trim().to_ascii_lowercase())
++            .is_some_and(|ports| ports.contains(&port))
++    }
+ }
+ 
+ /// One `prefix → upstream` mapping.
+@@ -1479,6 +1505,7 @@ impl ForwardConfig {
          }
  
          let mut rules = Vec::with_capacity(raw.host.len());
-+        let mut tunnel_hosts = BTreeSet::new();
-         // Each host's `ports`, as the first rule naming it gave them; later
-         // rules for the same host must say the same.
-         let mut declared_ports: BTreeMap<String, Option<BTreeSet<u16>>> = BTreeMap::new();
-@@ -1553,12 +1569,35 @@ impl ForwardConfig {
-                     declared_ports.insert(host.clone(), ports);
-                 }
++        let mut tunnel_hosts: BTreeMap<String, BTreeSet<u16>> = BTreeMap::new();
+         for h in raw.host {
+             let host = h.host.trim().to_ascii_lowercase();
+             if host.is_empty() {
+@@ -1497,6 +1524,28 @@ impl ForwardConfig {
+                     "host {host:?} names port 0, which is not a port"
+                 )));
              }
 +            if h.intercept == Some(false) {
 +                // A tunnel is opaque: there is no request to match a method or
@@ -127,41 +149,52 @@ index 5d4d09e..51b4b6c 100644
 +                         or paths: the proxy never sees inside a tunnel"
 +                    )));
 +                }
-+                tunnel_hosts.insert(host);
++                // A tunnel carries no cleartext request to forward, so only
++                // `CONNECT` ports mean anything here.
++                if !h.http_ports.is_empty() {
++                    return Err(ConfigError::Forward(format!(
++                        "host {host:?} has intercept = false, so it cannot have http_ports: a \
++                         tunnel is only ever a CONNECT; give its ports in https_ports"
++                    )));
++                }
++                let ports = PortSet::new(h.https_ports, std::iter::empty());
++                tunnel_hosts.entry(host).or_default().extend(ports.https);
 +                continue;
 +            }
              let (methods, paths) = operation(h.methods, h.paths, ConfigError::Forward)?;
-             let mut rule = Rule::new(&host, methods, paths, h.allow.into_iter().collect());
-             rule.label = h.label;
+             let mut rule = Rule::new(&host, methods, paths, h.allow.into_iter().collect())
+                 .with_ports(PortSet::new(h.https_ports, h.http_ports));
+@@ -1504,6 +1553,17 @@ impl ForwardConfig {
              rules.push(rule);
          }
  
 +        // A host is either read or not. Intercepting some requests to it and
 +        // tunnelling others would depend on which rule a client happened to hit,
 +        // and a tunnel would quietly bypass the intercept rule's constraints.
-+        if let Some(both) = rules.iter().find(|r| tunnel_hosts.contains(&r.host)) {
++        if let Some(both) = rules.iter().find(|r| tunnel_hosts.contains_key(&r.host)) {
 +            return Err(ConfigError::Forward(format!(
 +                "host {:?} has both an intercepting rule and an intercept = false rule; a host \
 +                 is either intercepted or tunnelled",
 +                both.host
 +            )));
 +        }
-         let host_ports = declared_ports
-             .into_iter()
-             .filter_map(|(host, ports)| ports.map(|p| (host, p)))
-@@ -1574,6 +1613,7 @@ impl ForwardConfig {
++
+         Ok(ForwardConfig {
+             listen,
+             unmatched,
+@@ -1514,6 +1574,7 @@ impl ForwardConfig {
              } else {
                  Some(RuleSet::new(rules))
              },
 +            tunnel_hosts,
-             host_ports,
          })
      }
+ }
 diff --git a/src/forward.rs b/src/forward.rs
-index 5073589..dc7d31d 100644
+index 2743f12..1fa1cf2 100644
 --- a/src/forward.rs
 +++ b/src/forward.rs
-@@ -302,7 +302,8 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
+@@ -338,7 +338,8 @@ async fn outer(req: Request<Incoming>, state: ForwardState) -> Result<Response<B
  }
  
  /// Handle `CONNECT host:port`: establish the tunnel, then either MITM (ruled
@@ -171,7 +204,7 @@ index 5073589..dc7d31d 100644
  fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body> {
      let Some(authority) = req.uri().authority().cloned() else {
          return text(StatusCode::BAD_REQUEST, "CONNECT requires an authority");
-@@ -348,29 +349,33 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
+@@ -389,29 +390,42 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
          return established();
      }
  
@@ -180,7 +213,16 @@ index 5073589..dc7d31d 100644
 +    // A tunnel-only rule (`intercept = false`) allows the host without reading
 +    // it, so `unmatched_host_policy = deny` can still name hosts that need no
 +    // inspection: no minted cert, no CA trust in the workload, no plaintext here.
-+    let tunnel = state.fwd().tunnels(&host) || state.fwd().unmatched == UnmatchedPolicy::Tunnel;
++    let tunnel_rule = state.fwd().tunnels(&host);
++    if tunnel_rule && !state.fwd().tunnel_permits(&host, port) {
++        // As for a ruled host above: the rule names the ports, and the same name
++        // on another port is another service. Never left to the unmatched
++        // policy, which would tunnel it anyway under `tunnel`.
++        let transport = Transport::https(port);
++        state.note(&host, "CONNECT", Decision::PortNotAllowed.reason(), None);
++        return ForwardReject::Port(transport).into_response(&state);
++    }
++    let tunnel = tunnel_rule || state.fwd().unmatched == UnmatchedPolicy::Tunnel;
 +    if !tunnel {
 +        return text(
              StatusCode::FORBIDDEN,
@@ -223,17 +265,8 @@ index 5073589..dc7d31d 100644
 +    established()
  }
  
- /// The refusal for a ruled host on a port its rules do not give, if it is one.
-@@ -379,7 +384,7 @@ fn handle_connect(req: Request<Incoming>, state: ForwardState) -> Response<Body>
- /// `unmatched_host_policy`, and server policy carries no ports.
- fn refuse_port(state: &ForwardState, host: &str, port: u16) -> Option<Response<Body>> {
-     let fwd = state.fwd();
--    let ruled = fwd.rules.as_ref().is_some_and(|r| r.covers_host(host));
-+    let ruled = fwd.tunnels(host) || fwd.rules.as_ref().is_some_and(|r| r.covers_host(host));
-     if !ruled || fwd.permits_port(host, port) {
-         return None;
-     }
-@@ -547,6 +552,17 @@ async fn handle_absolute_http(req: Request<Incoming>, state: ForwardState) -> Re
+ /// After the CONNECT tunnel is up: TLS-accept with the host's minted cert, then
+@@ -565,6 +579,17 @@ async fn handle_absolute_http(req: Request<Incoming>, state: ForwardState) -> Re
              Ok(gate) => Some(gate),
              Err(rej) => return rej.into_response(&state),
          }
@@ -252,7 +285,7 @@ index 5073589..dc7d31d 100644
          match state.fwd().unmatched {
              UnmatchedPolicy::Deny => {
 diff --git a/src/main.rs b/src/main.rs
-index f1186fc..d9b3162 100644
+index 2eba7b4..9b224d9 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -672,7 +672,7 @@ async fn serve() -> i32 {
@@ -266,10 +299,10 @@ index f1186fc..d9b3162 100644
              fc.ca_cert_path, fc.listen
 diff --git a/tests/tunnel.rs b/tests/tunnel.rs
 new file mode 100644
-index 0000000..49f5aed
+index 0000000..d8d15b1
 --- /dev/null
 +++ b/tests/tunnel.rs
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,363 @@
 +//! Tunnel-only host rules (`[[forward.host]] intercept = false`).
 +//!
 +//! Proves:
@@ -282,7 +315,8 @@ index 0000000..49f5aed
 +//!   3. plain `http://` to a tunnel-only host is refused — the rule allows an
 +//!      opaque tunnel, not a request the proxy would have to read;
 +//!   4. the egress gate still applies to a tunnel-only host's addresses;
-+//!   5. a tunnel rule's `ports` limit the tunnel like any other rule's;
++//!   5. a tunnel rule's `https_ports` limit the tunnel like an intercepting
++//!      rule's: 443 when absent, and never cleartext `http_ports`;
 +//!   6. the config refuses tunnel rules that pretend to constrain or inject, and
 +//!      a host that is both tunnelled and intercepted.
 +
@@ -418,7 +452,8 @@ index 0000000..49f5aed
 +    let hits = Arc::new(AtomicUsize::new(0));
 +    let (upstream, pem) = tls_upstream(hits.clone()).await;
 +    let proxy = forward_proxy(&format!(
-+        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\n"
++        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\nhttps_ports=[{}]\n",
++        upstream.port()
 +    ))
 +    .await;
 +
@@ -440,7 +475,11 @@ index 0000000..49f5aed
 +async fn the_same_agent_fails_against_an_intercepting_rule() {
 +    let hits = Arc::new(AtomicUsize::new(0));
 +    let (upstream, pem) = tls_upstream(hits.clone()).await;
-+    let proxy = forward_proxy(&format!("{DENY}[[forward.host]]\nmatch='localhost'\n")).await;
++    let proxy = forward_proxy(&format!(
++        "{DENY}[[forward.host]]\nmatch='localhost'\nhttps_ports=[{}]\n",
++        upstream.port()
++    ))
++    .await;
 +
 +    let result = agent(&proxy, &pem)
 +        .get(format!("https://localhost:{}/x", upstream.port()))
@@ -491,10 +530,11 @@ index 0000000..49f5aed
 +    let (upstream, pem) = tls_upstream(hits.clone()).await;
 +    // No allow_cidr: `localhost` resolves to loopback, which the gate refuses
 +    // even though a rule names the host.
-+    let proxy = forward_proxy(
++    let proxy = forward_proxy(&format!(
 +        "[forward]\nlisten='127.0.0.1:0'\nunmatched_host_policy='deny'\n\
-+         [[forward.host]]\nmatch='localhost'\nintercept=false\n",
-+    )
++         [[forward.host]]\nmatch='localhost'\nintercept=false\nhttps_ports=[{}]\n",
++        upstream.port()
++    ))
 +    .await;
 +    let result = agent(&proxy, &pem)
 +        .get(format!("https://localhost:{}/x", upstream.port()))
@@ -513,15 +553,34 @@ index 0000000..49f5aed
 +    let (upstream, pem) = tls_upstream(hits.clone()).await;
 +    let url = format!("https://localhost:{}/x", upstream.port());
 +
++    // No ports named: 443 only, as for an intercepting rule.
++    let default = forward_proxy(&format!(
++        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\n"
++    ))
++    .await;
++    assert!(agent(&default, &pem).get(&url).send().await.is_err());
++    assert_eq!(hits.load(Ordering::SeqCst), 0, "never spliced");
++
 +    let wrong = forward_proxy(&format!(
-+        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\nports=[443]\n"
++        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\nhttps_ports=[8443]\n"
 +    ))
 +    .await;
 +    assert!(agent(&wrong, &pem).get(&url).send().await.is_err());
 +    assert_eq!(hits.load(Ordering::SeqCst), 0, "never spliced");
 +
++    // Not even under the tunnel policy: the host has a rule, and the rule
++    // names its ports.
++    let tunnel_policy = forward_proxy(
++        "[egress]\nallow_cidr=['127.0.0.0/8']\n\
++         [forward]\nlisten='127.0.0.1:0'\nunmatched_host_policy='tunnel'\n\
++         [[forward.host]]\nmatch='localhost'\nintercept=false\n",
++    )
++    .await;
++    assert!(agent(&tunnel_policy, &pem).get(&url).send().await.is_err());
++    assert_eq!(hits.load(Ordering::SeqCst), 0, "never spliced");
++
 +    let right = forward_proxy(&format!(
-+        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\nports=[443, {}]\n",
++        "{DENY}[[forward.host]]\nmatch='localhost'\nintercept=false\nhttps_ports=[443, {}]\n",
 +        upstream.port()
 +    ))
 +    .await;
@@ -542,6 +601,11 @@ index 0000000..49f5aed
 +    let fwd = config.forward.unwrap();
 +    assert!(fwd.tunnels("tunnel.test"), "matched case-insensitively");
 +    assert!(!fwd.tunnels("read.test"));
++    assert!(
++        fwd.tunnel_permits("tunnel.test", 443),
++        "443 when no ports are named"
++    );
++    assert!(!fwd.tunnel_permits("tunnel.test", 8443));
 +    let rules = fwd.rules.unwrap();
 +    assert!(rules.covers_host("read.test") && rules.covers_host("also-read.test"));
 +    assert!(
@@ -556,6 +620,7 @@ index 0000000..49f5aed
 +        ("allow=['K']", "allow"),
 +        ("methods=['GET']", "methods"),
 +        ("paths=['/x']", "paths"),
++        ("http_ports=[80]", "http_ports"),
 +    ] {
 +        let err = Config::from_toml(&format!(
 +            "[forward]\n[[forward.host]]\nmatch='t.test'\nintercept=false\n{extra}\n"
@@ -581,4 +646,23 @@ index 0000000..49f5aed
 +            .is_some_and(|e| e.contains("either intercepted or tunnelled")),
 +        "{err:?}"
 +    );
++}
++
++#[test]
++fn a_hosts_tunnel_rules_give_it_the_union_of_their_ports() {
++    let config = Config::from_toml(
++        "[forward]\n\
++         [[forward.host]]\nmatch='t.test'\nintercept=false\nhttps_ports=[443]\n\
++         [[forward.host]]\nmatch='t.test'\nintercept=false\nhttps_ports=[22, 8443]\n",
++    )
++    .unwrap();
++    let fwd = config.forward.unwrap();
++    for port in [22, 443, 8443] {
++        assert!(fwd.tunnel_permits("t.test", port), "{port}");
++    }
++    assert!(!fwd.tunnel_permits("t.test", 80));
++    assert!(Config::from_toml(
++        "[forward]\n[[forward.host]]\nmatch='t.test'\nintercept=false\nhttps_ports=[0]\n"
++    )
++    .is_err());
 +}
