@@ -751,11 +751,11 @@ mod tests {
         let found = sources(&dir).unwrap().unwrap();
         let dev = &found.variants["dev"];
         assert_eq!(dev.data["service"]["cpus"], 6);
+        // By its path's parts, as Windows writes them with `\`.
         assert!(
+            Path::new(dev.shadows.as_deref().unwrap()).ends_with("dist/defaults/dev/default.yaml"),
+            "{:?}",
             dev.shadows
-                .as_deref()
-                .unwrap()
-                .ends_with("dist/defaults/dev/default.yaml")
         );
         assert_eq!((dev.base.as_ref(), dev.stale), (None, false));
         // Its `.base` matches what it shadows.
