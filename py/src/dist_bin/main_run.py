@@ -12,7 +12,6 @@ import shutil
 import subprocess  # nosec: B404  #  We know the issues around running subprocesses.
 import sys
 import tempfile
-import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,11 +27,11 @@ from surf_scoter_lib import (
     gateway_start,
     gen_parser,
     generator,
-    jdata,
     log,
     persistent_store,
     review,
     run_config,
+    running_env,
     setup_check,
     ssh_hosts,
 )
@@ -53,10 +52,6 @@ STAGED_PREFIX = "staged-"
 MODE_SETTINGS_FILE = 0o666
 # The project's bundle: only read, by the container's user, whatever id it has.
 MODE_BUNDLE_FILE = 0o644
-# How often to check whether the dev container started.
-CONTAINER_POLL_SECONDS = 1.0
-# `inspect-container`'s exit code while the container isn't there yet.
-EXIT_CONTAINER_NOT_FOUND = 125
 
 
 @dataclass(frozen=True)
@@ -255,7 +250,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
         print(f"dev-container running as {host}")
         print(f"Connect to the container using `ssh {host}`")
         print("Waiting for it to start...")
-        if not _wait_for_container(config, host, timeout_sec=defaults.CONTAINER_START_TIME_SEC):
+        if not running_env.wait_for_container(config, host, timeout_sec=defaults.CONTAINER_START_TIME_SEC):
             print("Container didn't start in time.")
         else:
             print("Container started.")
@@ -466,58 +461,6 @@ def _build_containers(
             print(f"Failed building {kind} image ({path})", file=sys.stderr)
             return None
     return ret
-
-
-def _wait_for_container(config: UserConfig, host: str, timeout_sec: float) -> bool:
-    # Wait for the host to start running.
-    end_at = time.time() + timeout_sec
-    while time.time() < end_at:
-        # Sleep at the start, because this should be called while the
-        # containers are starting.
-        time.sleep(CONTAINER_POLL_SECONDS)
-        res = config.run_command(
-            "docker", "inspect-container",
-            capture=Capture.BOTH,
-            template={"name": host},
-        )
-        if res.returncode == EXIT_CONTAINER_NOT_FOUND:
-            # Not found.
-            continue
-        if res.returncode != 0:
-            raise subprocess.CalledProcessError(
-                returncode=res.returncode,
-                cmd=res.args,
-                output=res.stdout,
-                stderr=res.stderr,
-            )
-
-        try:
-            data: jdata.JsonData = json.loads(res.stdout)
-            if isinstance(data, list) and data:
-                data = data[0]
-            if not isinstance(data, dict):
-                raise TypeError(f"unexpected JSON result: {res.stdout.decode('utf-8')}")
-            state = data.get("State")
-            print(f"host image state: {state}")
-            if not isinstance(state, dict):
-                # Assume not good state.
-                continue
-            if state.get("Running", False):
-                return True
-            if state.get("Status") == "exited":
-                print(f"Host process exited quickly (exit code {state.get('ExitCode')})")
-                print("=========== Log Start")
-                config.run_command(
-                    "docker", "image-logs",
-                    capture=Capture.NONE,
-                    on_error=OnError.RETURN,
-                    template={"name": host},
-                )
-                print("=========== Log End")
-                return False
-        except (json.JSONDecodeError, ValueError, TypeError):
-            pass
-    return False
 
 
 def _setup_project_clone(

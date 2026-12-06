@@ -823,7 +823,7 @@ mod tests {
         let (from_broker, host_out) = io::pipe().unwrap();
         let socket_path = path.0.clone();
         let handle = thread::spawn(move || run(&socket_path, host_in, host_out));
-        // Wait for the listener.
+        // Wait for the socket file (`connect` waits for the listener itself).
         for _ in 0..STARTUP_POLL_ATTEMPTS {
             if path.0.exists() {
                 break;
@@ -838,10 +838,30 @@ mod tests {
         }
     }
 
+    /// Connect to the broker's socket.  The socket file appears at `bind`, a
+    /// moment before the broker's `listen`, so a connection can be refused.
+    /// Until then: retry, as `start_broker` polls.
+    fn connect(path: &Path) -> UnixStream {
+        let mut attempts = 0;
+        loop {
+            match UnixStream::connect(path) {
+                Ok(stream) => return stream,
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound)
+                        && attempts < STARTUP_POLL_ATTEMPTS =>
+                {
+                    attempts += 1;
+                    thread::sleep(Duration::from_millis(STARTUP_POLL_MILLIS));
+                }
+                Err(e) => panic!("cannot connect to {}: {e}", path.display()),
+            }
+        }
+    }
+
     #[test]
     fn run_full_conversation() {
         let mut broker = start_broker();
-        let mut client = UnixStream::connect(&broker.path.0).unwrap();
+        let mut client = connect(&broker.path.0);
         client.write_all(b"request").unwrap();
 
         assert_eq!(
@@ -863,7 +883,7 @@ mod tests {
         assert_eq!(read_to_end(&client), b"response");
 
         // A second client gets the next process id; its close is reported.
-        let second = UnixStream::connect(&broker.path.0).unwrap();
+        let second = connect(&broker.path.0);
         assert_eq!(
             Command::recv(&mut broker.from_broker).unwrap(),
             Command::Started(1)
@@ -875,7 +895,7 @@ mod tests {
         );
 
         // Host goes away: clean exit, socket removed.
-        let idle = UnixStream::connect(&broker.path.0).unwrap();
+        let idle = connect(&broker.path.0);
         assert_eq!(
             Command::recv(&mut broker.from_broker).unwrap(),
             Command::Started(2)
@@ -890,7 +910,7 @@ mod tests {
     #[test]
     fn run_exits_on_bad_input() {
         let mut broker = start_broker();
-        let client = UnixStream::connect(&broker.path.0).unwrap();
+        let client = connect(&broker.path.0);
         assert_eq!(
             Command::recv(&mut broker.from_broker).unwrap(),
             Command::Started(0)
@@ -909,7 +929,7 @@ mod tests {
         let broker = start_broker();
         drop(broker.from_broker);
         // The next event for the host fails to write.
-        let _client = UnixStream::connect(&broker.path.0).unwrap();
+        let _client = connect(&broker.path.0);
         assert_eq!(broker.handle.join().unwrap(), EXIT_FAILURE);
         assert!(!broker.path.0.exists());
     }

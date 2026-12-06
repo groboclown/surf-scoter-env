@@ -18,10 +18,10 @@ import sys
 import time
 from collections.abc import Iterable, Sequence
 
-from main_kill import choose_environment
 from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, netlog
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
+from surf_scoter_lib.running_env import choose_environment
 from surf_scoter_lib.user_config import Capture, Echo, OnError
 
 POLL_SECONDS = 3.0
