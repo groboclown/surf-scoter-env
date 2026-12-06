@@ -131,6 +131,8 @@ New releases must pass these gates:
     * [host + generator](rust/host/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
     * [client + broker](rust/container/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
     * [comm library](rust/container/comm/Cargo.toml) (`package`)
+    * [envoy filter plugin](containers/network-gateway-envoy/secrets/filter/Cargo.toml)
+    * [envoy inject plugin](containers/network-gateway-envoy/secrets/inject/Cargo.toml)
     * [Python sources](py/pyproject.toml)
     * [`version.txt`](version.txt)
     * TODO scoter.py when it supports the version argument.
