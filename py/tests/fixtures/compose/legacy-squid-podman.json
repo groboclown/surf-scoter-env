@@ -1,0 +1,163 @@
+{
+  "networks": {
+    "isolated": {
+      "internal": true
+    },
+    "uplink": {
+      "driver": "bridge"
+    }
+  },
+  "services": {
+    "dev": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "container_name": "h",
+      "cpus": "4",
+      "depends_on": [
+        "gateway"
+      ],
+      "environment": [
+        "HTTP_PROXY=http://gateway:3128",
+        "HTTPS_PROXY=http://gateway:3128",
+        "http_proxy=http://gateway:3128",
+        "https_proxy=http://gateway:3128",
+        "NO_PROXY=",
+        "no_proxy=",
+        "SSHD_PORT=2022",
+        "SCOTER_PROJECT_CLONE=/project",
+        "SCOTER_PERSISTENT_STORE=/store",
+        "SCOTER_GATEWAY_CA=/etc/scoter/gateway-ca.pem",
+        "NODE_EXTRA_CA_CERTS=/etc/scoter/gateway-ca.pem",
+        "SSL_CERT_FILE=/run/scoter-ca/ca-bundle.pem",
+        "REQUESTS_CA_BUNDLE=/run/scoter-ca/ca-bundle.pem",
+        "CURL_CA_BUNDLE=/run/scoter-ca/ca-bundle.pem",
+        "GIT_SSL_CAINFO=/run/scoter-ca/ca-bundle.pem",
+        "SCOTER_SECRET_NAMES=A B"
+      ],
+      "image": "dev",
+      "logging": {
+        "options": {
+          "max-size": "10m"
+        }
+      },
+      "mem_limit": "8g",
+      "memswap_limit": "8g",
+      "networks": [
+        "isolated"
+      ],
+      "pids_limit": "4096",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "userns_mode": "keep-id:uid=1000,gid=1000",
+      "volumes": [
+        {
+          "source": "/r/clone",
+          "target": "/project",
+          "type": "bind"
+        },
+        {
+          "read_only": true,
+          "source": "/r/setup",
+          "target": "/setup",
+          "type": "bind"
+        },
+        {
+          "read_only": true,
+          "source": "/r/ca/cert.pem",
+          "target": "/etc/scoter/gateway-ca.pem",
+          "type": "bind"
+        },
+        {
+          "source": "persistent-store",
+          "target": "/store",
+          "type": "volume"
+        }
+      ]
+    },
+    "firewall": {
+      "cap_add": [
+        "NET_ADMIN"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "container_name": "h-fr",
+      "healthcheck": {
+        "interval": "3s",
+        "retries": 15,
+        "test": [
+          "CMD",
+          "sh",
+          "-c",
+          "nft list table inet egress >/dev/null 2>&1"
+        ],
+        "timeout": "2s"
+      },
+      "image": "fw",
+      "mem_limit": "32m",
+      "networks": {
+        "isolated": {
+          "aliases": [
+            "gateway"
+          ]
+        },
+        "uplink": {}
+      },
+      "pids_limit": 16,
+      "restart": "unless-stopped",
+      "security_opt": [
+        "no-new-privileges:true"
+      ]
+    },
+    "gateway": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "container_name": "h-ng",
+      "depends_on": {
+        "firewall": {
+          "condition": "service_healthy"
+        }
+      },
+      "image": "gw",
+      "logging": {
+        "options": {
+          "max-size": "10m"
+        }
+      },
+      "mem_limit": "256m",
+      "network_mode": "service:firewall",
+      "pids_limit": 128,
+      "restart": "unless-stopped",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "tmpfs": [
+        "/run/seekrit:mode=1777,size=65536",
+        "/run/envoy:mode=1777,size=65536"
+      ],
+      "volumes": [
+        {
+          "read_only": true,
+          "source": "/r/gateway-config",
+          "target": "/user-space/cfg",
+          "type": "bind"
+        },
+        {
+          "read_only": true,
+          "source": "/r/ca",
+          "target": "/user-space/ca",
+          "type": "bind"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "persistent-store": {
+      "external": true,
+      "name": "vol"
+    }
+  }
+}

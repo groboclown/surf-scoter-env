@@ -371,6 +371,38 @@ python-bandit:
 
 
 # ---------------------------------------------------------------------
+# Integration tasks
+#
+# End-to-end runs of the `scoter` tools (integration-tests/README.md).  None is
+# part of `test`: some build images, pull from the network and start containers.
+
+# The tests that start no containers (their container tool is a stand-in),
+# and those that build the images and run an environment.
+IT_LOCAL_TESTS ?= 01-pull-and-remove 02-re-pull 04-lock-and-unlock 05-cleanup 06-init
+IT_CONTAINER_TESTS ?= 03-run-and-kill 07-seekrit-gateway 08-envoy-gateway 09-envoy-secrets 10-compose-settings
+# The container tool the tests drive: docker, or anything that takes its commands.
+IT_CONTAINER_TOOL ?= $(DOCKER)
+
+## integration-tests-local   Run the integration tests that start no containers.
+.PHONY: integration-tests-local
+integration-tests-local: host-build-debug
+	@for t in $(IT_LOCAL_TESTS); do \
+		IT_CONTAINER_TOOL="$(IT_CONTAINER_TOOL)" ./integration-tests/$$t/run.sh || exit 1; \
+	done
+
+## integration-tests         Run every integration test (needs the container tool and the network).
+.PHONY: integration-tests
+integration-tests: integration-tests-local
+	@for t in $(IT_CONTAINER_TESTS); do \
+		IT_CONTAINER_TOOL="$(IT_CONTAINER_TOOL)" ./integration-tests/$$t/run.sh || exit 1; \
+	done
+
+## integration-test-NAME     Run one integration test, such as integration-test-03-run-and-kill.
+integration-test-%: host-build-debug
+	IT_CONTAINER_TOOL="$(IT_CONTAINER_TOOL)" ./integration-tests/$*/run.sh
+
+
+# ---------------------------------------------------------------------
 # Installation tasks
 
 # TODO come up with an approach to handle all platforms,

@@ -1,0 +1,60 @@
+# Dependabot version updates.
+#
+# Each ecosystem's minor and patch updates come as one weekly pull request;
+# a major update gets a pull request of its own, as it's more likely to need
+# changes to go with it.
+version: 2
+updates:
+  # The workflows pin each third-party action to a commit, with the tag it was
+  # taken from in a trailing comment (`uses: owner/repo@SHA # v2.9.3`).
+  # Dependabot moves the commit to the newest release, and rewrites the comment
+  # to match.
+  - package-ecosystem: github-actions
+    # The workflows in .github/workflows.
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # The Rust workspaces, each with its own Cargo.lock: the host tools, the
+  # container side of the bridge, and the Envoy gateway's secrets filter and
+  # injector.
+  - package-ecosystem: cargo
+    directories:
+      - /rust/host
+      - /rust/container
+      - /containers/network-gateway-envoy/secrets
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # The distribution's container images.  Only versioned base images change:
+  # floating tags such as `alpine:3` and `ubuntu:rolling` are left as they are.
+  # The user's and the templates' dev containers build from local images, so
+  # they're not here.
+  - package-ecosystem: docker
+    directories:
+      - /containers/dev-env
+      - /containers/firewall-router
+      - /containers/network-gateway-envoy
+      - /containers/network-gateway-seekrit
+      - /containers/network-gateway-squid
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        update-types: [minor, patch]
+
+  # The contributors' Python tools (py/dev-requirements.txt).  The scripts
+  # themselves use only the standard library.
+  - package-ecosystem: pip
+    directory: /py
+    schedule:
+      interval: weekly
+    groups:
+      python-dev:
+        update-types: [minor, patch]
