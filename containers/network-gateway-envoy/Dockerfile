@@ -24,7 +24,7 @@ RUN cargo test --locked --release \
 # upstream can't change what runs.  To update it, change both, and check the
 # release notes for changes to the dynamic forward proxy and to Wasm (the
 # secrets filter needs the V8 runtime, and shared data across VMs).
-FROM docker.io/envoyproxy/envoy:distroless-v1.36.12@sha256:7ced9068b113fb75c2436fda2b99943c67bc3c66ce6dc04b77df22249ce42f9e
+FROM docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
 
 # The secrets filter, which `gateway_envoy.py` names (`SECRETS_FILTER`), and
 # envoy-inject (static, musl), which `gateway_postrun_envoy.py` runs.
