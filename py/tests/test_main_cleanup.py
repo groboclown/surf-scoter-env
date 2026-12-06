@@ -114,7 +114,7 @@ class CleanupTest(StoreTest):
         values = {
             "dev_env_name": "", "firewall_router_name": "", "network_gateway_name": "",
             "project_dir": "", "resources_dir": "", "project_clone_dir": "", "setup_dir": "",
-            "compose_file": "", "compose_env_file": "", **fields,
+            "compose_file": "", **fields,
         }
         env = EnvironmentDesc(
             host=f"scoter-me-2000-{suffix}",

@@ -1,0 +1,43 @@
+# The Envoy gateway (containers/network-gateway-envoy): passes `tls` rules
+# through, and reads `https` rules for exact hosts, with a certificate for
+# each from `network-gateway-mk-leaf`; it never holds the CA's key.  It fills
+# in the secrets those rules name, in request headers only;
+# `network-gateway-post-start` gives it their values from your secret store's
+# `[secrets]` (not a token).
+role: gateway
+frame: 1
+description: Envoy; reads https rules for exact hosts and fills in header secrets
+setup:
+  dev-env:
+    paths:
+      network-gateway: ${scoter:distribution-dir}/containers/network-gateway-envoy
+    values:
+      network-gateway-image: ${dev-env-image-prefix}network-gateway-envoy
+      network-gateway-name: envoy
+      network-gateway-config-mount: /user-space/gateway/envoy.json
+      network-gateway-reads-tls: 'no'
+    runs:
+      network-gateway-write-config:
+        - ${python:script}
+        - ${scoter:distribution-bin-dir}/gateway_envoy.py
+        - '{x:universal}'
+        - '{x:output}'
+        - '{x:ca-cert}'
+        - '{x:ca-key}'
+      network-gateway-post-start:
+        - ${python:script}
+        - ${scoter:distribution-bin-dir}/gateway_postrun_envoy.py
+        - '{x:universal}'
+        - '{x:gateway-container}'
+service:
+  pids_limit: 128
+  mem_limit: 256m
+  logging:
+    options:
+      max-size: 10m
+  restart: unless-stopped
+  # Where the gateway makes a socket only it uses, to take its secrets once,
+  # after it starts; held in memory only (see seekrit.yaml).
+  tmpfs:
+    - /run/envoy:mode=1777,size=65536
+rules: {}

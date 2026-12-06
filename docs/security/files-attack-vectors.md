@@ -38,7 +38,7 @@ The weak points of [file access](files.md): how code in the development containe
 | [FILE-10](#file-10-the-clones-path-through-container-symlinks) | The clone's path through container symlinks | High | Closed |
 | [FILE-11](#file-11-kill---fetch-fetches-from-the-wrong-directory) | `kill --fetch` fetches from the wrong directory | Low | Closed |
 
-Related vectors elsewhere: crafted mount points ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file)), what the persistent store keeps between sessions ([DEV-16](dev-container-attack-vectors.md#dev-16-the-persistent-store-outlives-the-session)), and permission bits left on the clone's files ([DEV-4](dev-container-attack-vectors.md#dev-4-host-ids-under-rootful-docker), [DEV-7](dev-container-attack-vectors.md#dev-7-setuid-files-that-run-as-the-developer), [DEV-10](dev-container-attack-vectors.md#dev-10-loosened-permissions-on-the-clones-files)).
+Related vectors elsewhere: crafted mount points ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file)), what the persistent store keeps between sessions ([DEV-16](dev-container-attack-vectors.md#dev-16-the-persistent-store-outlives-the-session)), and permission bits left on the clone's files ([DEV-4](dev-container-attack-vectors.md#dev-4-host-ids-under-rootful-docker), [DEV-7](dev-container-attack-vectors.md#dev-7-setuid-files-that-run-as-the-developer), [DEV-10](dev-container-attack-vectors.md#dev-10-loosened-permissions-on-the-clones-files)).
 
 
 ## Vectors
@@ -118,7 +118,7 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 ### FILE-6: The project clone and setup separation
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** `_setup_project_clone` and `run_env_runner` in [`main_run.py`](../../py/src/dist_bin/main_run.py); the mounts in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** `_setup_project_clone` and `run_env_runner` in [`main_run.py`](../../py/src/dist_bin/main_run.py); the mounts in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 The project clone is a `git clone`, so it gets no untracked files, ignored files, hooks or local configuration from the project.  The setup directory is mounted read-only.  The gateway's allowed hosts and the bridge commands come from your configuration in the verified store, never from the project or the clone, and the dev container is built from a staged copy of that configuration.  The persistent store is a container volume, so it brings nothing from the host either.  Nothing else from the host is mounted.
 
@@ -160,7 +160,7 @@ The project's run files used to be under the project directory (`.dev-env/`), so
 ### FILE-10: The clone's path through container symlinks
 
 **Severity:** High.  **Status:** Closed.
-**Where:** `_setup_project_clone` and `_check_real_dir` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** `_setup_project_clone` and `_check_real_dir` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 The project file's old `container: workspace-subdir` put the clone in a sub-directory of the directory mounted in the container, beside the container's home directory, and the host joined the sub-path to it.  The container could replace a directory on that path with a symlink between sessions, so the next `scoter run` cloned into, ran Git in, or (with `--clean-workspace`) deleted a directory of the container's choosing, such as `~/bin` or `~/.ssh`.
 
@@ -186,4 +186,4 @@ With the old `workspace-subdir`, the environment record kept the mounted directo
 * [`py/src/dist_bin/main_kill.py`](../../py/src/dist_bin/main_kill.py): fetching from the clone, and removing the clone and the persistent store.
 * [`dist-files/setup.yaml`](../../dist-files/setup.yaml): the `git-vcs` and `file-vcs` commands, and the `project-state` locations.
 * [`py/src/dist_bin/surf_scoter_lib/fileutil.py`](../../py/src/dist_bin/surf_scoter_lib/fileutil.py): file modes, and removal.
-* The `volumes` of [`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+* The `volumes` of [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) (and the variants beside it).

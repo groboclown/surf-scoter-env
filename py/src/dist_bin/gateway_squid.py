@@ -6,7 +6,7 @@ Usage: gateway_squid.py UNIVERSAL.json OUTPUT
 The setup's `network-gateway: runs: write-config` runs this.  It reads the
 egress rules from the universal configuration file (see
 `surf_scoter_lib.gateway`), works out what Squid can enforce of them, writes the gateway's host list to OUTPUT (which
-the docker-compose file mounts into the gateway), and prints a JSON report
+the compose file mounts into the gateway), and prints a JSON report
 of what it enforces and what it refuses.
 
 When it refuses any rule, it writes nothing and exits 1: a rule is never

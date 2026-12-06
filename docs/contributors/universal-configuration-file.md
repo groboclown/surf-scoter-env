@@ -331,11 +331,51 @@ The general layout:
         ]
     },
 
+    // What `scoter run` assembles the compose file from (`compose.py`): the installation's
+    // frame, the variant `dev-env: role-variants` chooses for each role, and every usable
+    // feature, each found on `dev-env: path-lists: compose-search`.  'null' when the setup
+    // chooses no variants.  Only each file's shape is checked here; its rules are read
+    // by `compose.py`.
+    "compose": {
+        "search": ["/home/user/.config/surf-scoter.d/compose", "/opt/surf-scoter/defaults"],
+        "frame": {
+            "name": "frame", "file": "/opt/surf-scoter/defaults/frame.yaml",
+            "shadows": null, "base": null, "stale": false,
+            // The file's contents.
+            "data": {"version": 1, "compose": {"services": {}}, "roles": {}}
+        },
+        // By role.  'shadows' is the next search directory's file of the same name;
+        // 'base' the copy it started from (NAME.yaml.base), when there is one; 'stale'
+        // that the two no longer match.
+        "variants": {
+            "dev": {
+                "name": "default", "file": "/home/user/.config/surf-scoter.d/compose/dev/default.yaml",
+                "shadows": "/opt/surf-scoter/defaults/dev/default.yaml",
+                "base": "/home/user/.config/surf-scoter.d/compose/dev/default.yaml.base",
+                "stale": false,
+                "data": {"role": "dev", "frame": 1, "service": {"cpus": 6}}
+            }
+        },
+        // By name.
+        "features": {},
+        // Everything found, usable or not ('problem' says why not), for `scoter compose list`.
+        "available": {
+            "variants": {
+                "gateway": [
+                    {"name": "squid", "file": "/opt/surf-scoter/defaults/gateway/squid.yaml",
+                     "description": "Squid; tunnels TLS, no inspection, no secrets",
+                     "shadows": null, "stale": false, "problem": null}
+                ]
+            },
+            "features": []
+        }
+    },
+
     // The system setup files' settings, as written (nothing expanded), so a later
     // `gen-scoter-uc --universal` can start from them without reading the files again.
     "setup": {
-        // Highest priority first.  'source' is how the file was found: 'user' or
-        // 'distribution'.
+        // Highest priority first.  'source' is how the file was found: 'user', 'variant'
+        // (a chosen role variant's own settings, its `setup:`) or 'distribution'.
         "files": [
             {
                 "file": "/home/user/.config/surf-scoter.d/setup.yaml",
@@ -386,9 +426,10 @@ Notes on the values:
 
 * Paths are absolute.  `dev-container-path` has symbolic links resolved.  `project-clone-dir` is the host path of the clone; in the container, it's at the `current-project-setup`'s `container: mounts: project-clone` when that's given, else at the `dev-container`'s `mounts: project-clone`.
 * `active-config-locations` and the `resolved` `scoter` section's `paths` of the same names always hold the same values (a `null` location is left out of `paths`).
-* Every `resolved` entry has `paths`, `programs`, `runs`, `path-lists`, `value-lists` and `values`, possibly empty.  A section's `host-commands` checks aren't in `resolved`: they're in `host-command-checks`, combined with every other section's.
+* Every `resolved` entry has `paths`, `programs`, `runs`, `path-lists`, `value-lists` and `values`, possibly empty, and `role-variants` when it has some.  A section's `host-commands` checks aren't in `resolved`: they're in `host-command-checks`, combined with every other section's.
 * Every `host-command-checks` check has all its fields, possibly empty.  A check a setup file removes (with `null`) isn't in `checks`; the `check-removed` notice says so.  `commands` and `command-map` give the program found, as a `programs` value does, and `gen-scoter-uc` refuses (with an error) a program in the project directory, the project files directory, the project's clone or the repository, or a command two checks map to different programs.
-* `setup` is for `gen-scoter-uc`; read the expanded values from `resolved`.
+* `setup` is for `gen-scoter-uc`; read the expanded values from `resolved`.  A `variant` file's settings are the chosen variant's: a later `gen-scoter-uc --universal` keeps them while that variant is still chosen, drops them when it isn't, and reads the newly chosen one's.
+* `compose` is read again with each run of `gen-scoter-uc`, from the files; a problem with the frame or a chosen variant is an error, and any other file's is only listed in `available`.
 * `paths` and `path-lists` entries have `~` and `./` already resolved, and are given whether or not they exist.
 * `values` keep their types: text, numbers, `true`/`false` and `null`.  Only text has its `${...}` references expanded.
 * Each `runs` command is a list of arguments, the first being the program.  The quotes from the setup file are already removed, and the `{x:name}` placeholders are left in place: fill them in within each argument, so a value with spaces stays a single argument.

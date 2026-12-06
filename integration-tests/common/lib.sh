@@ -91,10 +91,20 @@ HOME='${IT_REAL_HOME}' exec '${tool:-${IT_CONTAINER_TOOL}}' "\$@"
 EOF
     chmod 700 "${IT_SANDBOX}/tools/container-tool"
 
+    # The frame's `container-engine` option follows the tool (Podman's
+    # `keep-id`, say), which may be Podman under Docker's name.
+    engine=docker
+    if "${IT_SANDBOX}/tools/container-tool" --version 2> /dev/null | grep -qi podman; then
+        engine=podman
+    fi
+    # `dev-env` last, so a test can add to it (`role-variants`, say).
     cat > "${SURF_SCOTER_HOME}/setup.yaml" <<EOF
 docker:
     programs:
         exec: ${IT_SANDBOX}/tools/container-tool
+dev-env:
+    values:
+        container-engine: ${engine}
 EOF
     chmod 600 "${SURF_SCOTER_HOME}/setup.yaml"
     it_say "sandbox ${IT_SANDBOX}"

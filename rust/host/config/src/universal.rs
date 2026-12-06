@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value as Json};
 use yaml_serde::Value as Yaml;
 
+use crate::config::compose::{self, ComposeSources};
 use crate::config::egress;
 use crate::config::host_commands::{self, Combined};
 use crate::config::simple_checks::{EGRESS_HOSTS, PROJECT_FILES, SimpleCheck};
@@ -68,6 +69,10 @@ pub struct Universal {
     pub egress: Option<Json>,
     /// The dev container's `dev-env.yaml`.
     pub dev_container: Option<Json>,
+    /// What `scoter run` assembles the compose file from: the frame, the
+    /// chosen role variants and the features (`compose`); `null` when the
+    /// setup chooses no variants.
+    pub compose: Option<ComposeSources>,
     /// The system setup as read.
     pub setup: SetupRecord,
     /// A history of the runs' inputs.
@@ -146,6 +151,9 @@ pub struct UniversalSection {
     pub project_files: BTreeMap<String, SimpleCheck>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub egress_hosts: BTreeMap<String, SimpleCheck>,
+    /// The variant chosen for each compose role, by role.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_variants: BTreeMap<String, String>,
 }
 
 /// The problems with the `project-files` and `egress-hosts` checks' overrides,
@@ -236,6 +244,7 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
                         values: section.values.clone(),
                         project_files: section.project_files.clone(),
                         egress_hosts: section.egress_hosts.clone(),
+                        role_variants: section.role_variants.clone(),
                     },
                 );
                 sections.push(section);
@@ -271,6 +280,8 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
         .dev_container
         .as_ref()
         .map(|dev| yaml_to_json(&dev.env.raw, &dev.env_file(), "", &mut errors));
+
+    let compose = compose::load(system, &mut errors);
 
     if !errors.is_empty() {
         return Err(ConfigErrors(errors));
@@ -313,6 +324,7 @@ pub fn build(config: &FullConfig) -> Result<Universal, ConfigErrors> {
         host_file: config.host_file.as_ref().map(|h| h.to_universal()),
         egress,
         dev_container,
+        compose,
         setup: system.setup_record().clone(),
         loaded_from: system.loaded_from().clone(),
     })
@@ -561,6 +573,7 @@ mod tests {
                 values: BTreeMap::new(),
                 project_files: BTreeMap::new(),
                 egress_hosts: BTreeMap::new(),
+                role_variants: BTreeMap::new(),
             }
         };
         let ssh_config = p(&dir.join("proj/ssh/config"));

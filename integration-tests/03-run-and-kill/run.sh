@@ -145,8 +145,9 @@ it_expect "${IT_SANDBOX}/ssh-ca.log" "/run/scoter-ca/ca-bundle.pem"
     || it_fail "the dev container's gateway CA isn't the run's"
 "${tool}" exec "${host}-ng" ls /user-space/ca 2> /dev/null | grep -q . \
     && it_fail "the Squid gateway was given the CA's directory"
-[ "$( "${tool}" exec "${host}-ng" stat -c %a /run/seekrit )" = 1777 ] \
-    || it_fail "the gateway's socket directory isn't sticky and open"
+"${tool}" exec "${host}-ng" test -e /run/seekrit \
+    && it_fail "the Squid gateway has another gateway's socket directory"
+it_expect "${resources}/docker-compose.json" '"no-new-privileges:true"'
 
 it_say "the clone's origin is the bundle, and the container fetched the project's branch from it"
 [ -f "${setup}/project.bundle" ] || it_fail "there's no bundle in ${setup}"

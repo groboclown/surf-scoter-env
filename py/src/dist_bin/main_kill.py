@@ -86,13 +86,13 @@ def run_kill(
     # reservation (the run stopped before it built anything) has none.
     recorded = UserConfig(env.suc) if env.suc else config
     print(f"Stopping {env.host}...")
-    if env.compose_file and env.compose_env_file:
-        if not (Path(env.compose_file).is_file() and Path(env.compose_env_file).is_file()):
-            print("Its compose files are gone; there are no containers to stop.", file=sys.stderr)
+    if env.compose_file:
+        if not Path(env.compose_file).is_file():
+            print("Its compose file is gone; there are no containers to stop.", file=sys.stderr)
         else:
             res = recorded.run_command(
                 "docker", "compose-down", on_error=OnError.RETURN, capture=Capture.NONE,
-                template={"env-file": env.compose_env_file, "compose-file": env.compose_file},
+                template={"compose-file": env.compose_file},
             )
             if res.returncode != 0:
                 print(

@@ -2,7 +2,7 @@
 
 The weak points of [project verification](verification.md): how a project could get settings or files past the pull's review, or into a run without one.  Contributors should treat changes to the code listed here as security-sensitive, and the red team can use each vector as a starting point.  See the [attack vector overview](attack-vectors.md) for how to read the severity and status labels.
 
-Verification is the control that several other vectors depend on: [NET-2](network-attack-vectors.md#net-2-the-project-controls-the-allowlist), [BRIDGE-2](host-bridge-attack-vectors.md#bridge-2-the-project-chooses-the-commands) and [DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file) are only as strong as it is.  The design, and the options weighed for each vector below, are in [user-owned project files](../contributors/user-owned-project-files.md).
+Verification is the control that several other vectors depend on: [NET-2](network-attack-vectors.md#net-2-the-project-controls-the-allowlist), [BRIDGE-2](host-bridge-attack-vectors.md#bridge-2-the-project-chooses-the-commands) and [DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file) are only as strong as it is.  The design, and the options weighed for each vector below, are in [user-owned project files](../contributors/user-owned-project-files.md).
 
 
 ## Attacker goals
@@ -106,7 +106,7 @@ The checks still don't look at `RUN` lines, `# syntax=` directives or script con
 
 **Red team:** put an unusual (but valid) mount point or `user` in a project, and look for it in the reviewer.  Look for a file the build reads that the tree can't reach.
 
-**When changing this code:** everything the build reads must be reachable in the report.  Validate values written to host files on the host as strictly as ever ([DEV-1](dev-container-attack-vectors.md#dev-1-user-is-written-into-the-ssh-configuration), [DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file)), whoever wrote them.
+**When changing this code:** everything the build reads must be reachable in the report.  Validate values written to host files on the host as strictly as ever ([DEV-1](dev-container-attack-vectors.md#dev-1-user-is-written-into-the-ssh-configuration), [DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file)), whoever wrote them.
 
 ### VER-4: Exemptions accept what nobody reviewed
 

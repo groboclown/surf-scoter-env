@@ -3,7 +3,7 @@
 post-start run after.
 
 Every run gets a new CA, whatever the gateway: `scoter run` makes it in the
-run's resources directory, the docker-compose file gives its certificate to
+run's resources directory, the compose file gives its certificate to
 the dev container, and the run removes it when it ends.  Only a gateway that
 looks inside TLS (`dev-env: values: network-gateway-reads-tls`) gets the
 CA's directory, key and all; any other (Squid) gets an empty one.

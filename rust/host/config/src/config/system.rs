@@ -81,6 +81,7 @@ use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
 use super::command::{self, CommandTemplate, Part};
+use super::compose;
 use super::host_commands::{self, Check, CheckRecord};
 use super::read::{parse_yaml, read_limited, tag_errors};
 use super::simple_checks::{self, EGRESS_HOSTS, PROJECT_FILES, SimpleCheck};
@@ -162,6 +163,8 @@ pub const VALUE_LISTS: &str = "value-lists";
 pub const VALUES: &str = "values";
 /// A section's checks on the project's host commands.
 pub const HOST_COMMANDS: &str = "host-commands";
+/// The group naming the variant chosen for each compose role (`compose`).
+pub const ROLE_VARIANTS: &str = "role-variants";
 const SETUP: &str = "setup";
 const USER_SETUP: &str = "surf-scoter.setup";
 
@@ -291,6 +294,8 @@ enum Entry {
     /// A `project-files` or `egress-hosts` check (the group's name, and the
     /// check); `None` (null) removes a lower priority one.
     Simple(&'static str, Option<SimpleCheck>),
+    /// A `role-variants` entry: the variant's name, as text.
+    RoleVariant(String),
 }
 
 impl Entry {
@@ -305,6 +310,7 @@ impl Entry {
             Entry::Value(_) => VALUES,
             Entry::HostCommand(_) => HOST_COMMANDS,
             Entry::Simple(group, _) => group,
+            Entry::RoleVariant(_) => ROLE_VARIANTS,
         }
     }
 }
@@ -315,6 +321,10 @@ impl Entry {
 pub enum Source {
     /// The user's setup file.
     User,
+    /// A role variant's own settings (its `setup:`), from the compose
+    /// search path (see `compose`).  A key a variant sets can't be set by
+    /// any other file.
+    Variant,
     /// The distribution directory's.
     Distribution,
 }
@@ -425,6 +435,8 @@ pub struct SectionRecord {
     pub project_files: BTreeMap<String, Option<SimpleCheck>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub egress_hosts: BTreeMap<String, Option<SimpleCheck>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_variants: BTreeMap<String, String>,
 }
 
 /// Where to find the system setup.
@@ -512,6 +524,8 @@ pub struct Section {
     /// (null) ones aren't here.
     pub project_files: BTreeMap<String, SimpleCheck>,
     pub egress_hosts: BTreeMap<String, SimpleCheck>,
+    /// The variant chosen for each compose role, by role.
+    pub role_variants: BTreeMap<String, String>,
     /// The `programs` that aren't there: key -> the program it names.
     pub missing: BTreeMap<String, String>,
 }
@@ -720,6 +734,13 @@ pub fn load_with(options: &SetupOptions, env: Env) -> Result<SystemConfig, Vec<C
             }
         }
     }
+    // The chosen role variants' own settings come last, as the files so far
+    // say which variants and where to find them.
+    if !uses_cwd && update_variants(&config, &mut files, options, &mut errors) {
+        files.sort_by_key(|f| f.source);
+        config = merge(&files);
+    }
+    errors.extend(variant_conflicts(&files));
 
     // Set last, as the distribution directory can come from any of the files.
     let distribution_dir = config.get(SCOTER_SECTION, DISTRIBUTION_DIR);
@@ -798,6 +819,22 @@ pub fn load_with(options: &SetupOptions, env: Env) -> Result<SystemConfig, Vec<C
                 format!(
                     "`{SCOTER_SECTION}:{}` lists {}, which is in the project (`{name}`); the project's own containers are always searched first, so list only directories outside the project",
                     super::DEV_CONTAINERS_SEARCH,
+                    dir.display()
+                ),
+            ));
+        }
+    }
+    // Role variants name host programs, as setup files do, so they're never
+    // read from a project.
+    for dir in config.path_list(compose::DEV_ENV_SECTION, compose::COMPOSE_SEARCH) {
+        if let Some(name) = in_project(&dir, options) {
+            location_errors.push(ConfigError::new(
+                None,
+                "",
+                format!(
+                    "`{}:{}` lists {}, which is in the project (`{name}`); compose variants and features are never read from a project",
+                    compose::DEV_ENV_SECTION,
+                    compose::COMPOSE_SEARCH,
                     dir.display()
                 ),
             ));
@@ -1237,6 +1274,9 @@ impl SetupFile {
                         };
                         checks.insert(key, check.clone());
                     }
+                    Entry::RoleVariant(name) => {
+                        section.role_variants.insert(key, name.clone());
+                    }
                 }
             }
             sections.insert(name.clone(), section);
@@ -1306,6 +1346,12 @@ fn file_from_record(
                     .egress_hosts
                     .iter()
                     .map(|(k, v)| (k, Entry::Simple(EGRESS_HOSTS, v.clone()))),
+            )
+            .chain(
+                groups
+                    .role_variants
+                    .iter()
+                    .map(|(k, v)| (k, Entry::RoleVariant(v.clone()))),
             );
         for (key, entry) in all {
             let at = format!(
@@ -1378,7 +1424,137 @@ fn load_file(path: &Path, source: Source) -> Result<SetupFile, Vec<ConfigError>>
             .map(|(key, message)| error(&key, message))
             .collect());
     }
+    parse_setup(path, source, "", value)
+}
 
+/// Make `files`' role variants the ones `config` chooses (`dev-env:
+/// role-variants`, found on `dev-env: path-lists: compose-search`): a
+/// variant no longer chosen is dropped, and a chosen one not there is read
+/// for its settings (`setup:`).  Whether `files` changed.  A variant that
+/// can't be found or read is reported with the compose sources
+/// (`compose::load`), not here.
+fn update_variants(
+    config: &SystemConfig,
+    files: &mut Vec<SetupFile>,
+    options: &SetupOptions,
+    errors: &mut Vec<ConfigError>,
+) -> bool {
+    let search: Vec<PathBuf> = config
+        .path_list(compose::DEV_ENV_SECTION, compose::COMPOSE_SEARCH)
+        .into_iter()
+        .filter(|dir| in_project(dir, options).is_none())
+        .collect();
+    let chosen: Vec<PathBuf> = config
+        .role_variants(compose::DEV_ENV_SECTION)
+        .iter()
+        .filter(|(role, name)| {
+            compose::name_problem(role).is_none() && compose::name_problem(name).is_none()
+        })
+        .filter_map(|(role, name)| compose::find_variant(&search, role, name))
+        .collect();
+    let before = files.len();
+    files.retain(|f| f.source != Source::Variant || chosen.iter().any(|c| same_file(c, &f.path)));
+    let mut changed = files.len() != before;
+    for path in chosen {
+        if files.iter().any(|f| same_file(&f.path, &path)) {
+            continue;
+        }
+        let Ok(value) = compose::read_source(&path) else {
+            continue;
+        };
+        let Some(setup) = compose::variant_setup(&value) else {
+            continue;
+        };
+        match parse_setup(&path, Source::Variant, "setup", setup.clone()) {
+            Ok(mut file) => {
+                errors.extend(variant_setup_problems(&mut file));
+                files.push(file);
+                changed = true;
+            }
+            Err(e) => errors.extend(e),
+        }
+    }
+    changed
+}
+
+/// What a variant's settings can't hold, taken out of `file`: any section
+/// but `dev-env`, the variant choices, or where variants are found.
+fn variant_setup_problems(file: &mut SetupFile) -> Vec<ConfigError> {
+    let mut errors = Vec::new();
+    let path = file.path.clone();
+    file.sections.retain(|name, entries| {
+        if name != compose::DEV_ENV_SECTION {
+            errors.push(ConfigError::new(
+                Some(&path),
+                &child_key("setup", name),
+                format!(
+                    "a variant's settings can only be in the `{}` section",
+                    compose::DEV_ENV_SECTION
+                ),
+            ));
+            return false;
+        }
+        entries.retain(|key, entry| {
+            let allowed = !matches!(entry, Entry::RoleVariant(_)) && key != compose::COMPOSE_SEARCH;
+            if !allowed {
+                errors.push(ConfigError::new(
+                    Some(&path),
+                    &child_key(&child_key("setup", name), &group_key(entry.group(), key)),
+                    "a variant can't choose variants, or say where they're found",
+                ));
+            }
+            allowed
+        });
+        true
+    });
+    errors
+}
+
+/// Keys a role variant sets that another file also sets: a variant's
+/// settings are its own, so no setup file (or other variant) can change them.
+fn variant_conflicts(files: &[SetupFile]) -> Vec<ConfigError> {
+    let mut errors = Vec::new();
+    for (i, variant) in files.iter().enumerate() {
+        if variant.source != Source::Variant {
+            continue;
+        }
+        for (name, entries) in &variant.sections {
+            for (key, entry) in entries {
+                // Two variants that clash are reported once.
+                let others = files.iter().enumerate().filter(|(j, other)| {
+                    *j != i
+                        && (other.source != Source::Variant || *j > i)
+                        && other
+                            .sections
+                            .get(name)
+                            .is_some_and(|s| s.contains_key(key))
+                });
+                for (_, other) in others {
+                    errors.push(ConfigError::new(
+                        Some(&other.path),
+                        &child_key(name, &group_key(entry.group(), key)),
+                        format!(
+                            "is set by the role variant {}; a variant's settings can't be set anywhere else",
+                            variant.path.display()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    errors
+}
+
+/// The settings in `value`, a setup file's sections, read from `path` at
+/// `at` (`""` for a whole setup file).
+fn parse_setup(
+    path: &Path,
+    source: Source,
+    at: &str,
+    value: Value,
+) -> Result<SetupFile, Vec<ConfigError>> {
+    let error =
+        |key: &str, message: String| ConfigError::new(Some(path), &child_key(at, key), message);
     let mut errors = Vec::new();
     let mut file = SetupFile {
         path: path.to_path_buf(),
@@ -1410,7 +1586,7 @@ fn load_file(path: &Path, source: Source) -> Result<SetupFile, Vec<ConfigError>>
             _ => {
                 errors.push(error(
                     name,
-                    "must be a section, with `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files` and `egress-hosts` mappings"
+                    "must be a section, with `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files`, `egress-hosts` and `role-variants` mappings"
                         .to_string(),
                 ));
                 continue;
@@ -1428,13 +1604,14 @@ fn load_file(path: &Path, source: Source) -> Result<SetupFile, Vec<ConfigError>>
                 Some(HOST_COMMANDS) => HOST_COMMANDS,
                 Some(PROJECT_FILES) => PROJECT_FILES,
                 Some(EGRESS_HOSTS) => EGRESS_HOSTS,
+                Some(ROLE_VARIANTS) => ROLE_VARIANTS,
                 _ => {
                     let shown = group
                         .as_str()
                         .map_or_else(|| format!("{group:?}"), str::to_string);
                     errors.push(error(
                         &child_key(name, &shown),
-                        "unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files` and `egress-hosts`"
+                        "unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files`, `egress-hosts` and `role-variants`"
                             .to_string(),
                     ));
                     continue;
@@ -1540,6 +1717,7 @@ fn load_file(path: &Path, source: Source) -> Result<SetupFile, Vec<ConfigError>>
                     _ => match scalar_text(&value) {
                         Ok(text) if group == RUNS => Entry::Run(RunValue::Line(text)),
                         Ok(text) if group == PROGRAMS => Entry::Program(text),
+                        Ok(text) if group == ROLE_VARIANTS => Entry::RoleVariant(text),
                         Ok(text) => Entry::Path(text),
                         Err(message) => {
                             errors.push(error(&at, message.to_string()));
@@ -1951,7 +2129,9 @@ impl SystemConfig {
                     .map(|found| path_text(&found))
                     .ok_or_else(|| format!("the program for {reference} isn't there"))
             }
-            Some(Entry::Path(_) | Entry::Value(_)) => self.get(section, key).ok_or_else(unexpanded),
+            Some(Entry::Path(_) | Entry::Value(_) | Entry::RoleVariant(_)) => {
+                self.get(section, key).ok_or_else(unexpanded)
+            }
         }
     }
 
@@ -1959,7 +2139,7 @@ impl SystemConfig {
     /// (not looked up on the `PATH`), or a `values` value as text.
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
         match self.entry(section, key)? {
-            Entry::Path(_) | Entry::Program(_) | Entry::Value(_) => {}
+            Entry::Path(_) | Entry::Program(_) | Entry::Value(_) | Entry::RoleVariant(_) => {}
             _ => return None,
         }
         let no_values = Values::new();
@@ -2012,6 +2192,26 @@ impl SystemConfig {
             Ok(Resolved::List(items)) => items.iter().map(|p| command::render_parts(p)).collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// A section's `role-variants`, expanded: the variant chosen for each
+    /// role.  A variant whose name doesn't expand is left out (`validate`
+    /// reports it).
+    pub fn role_variants(&self, section: &str) -> BTreeMap<String, String> {
+        let no_values = Values::new();
+        let no_missing = Missing::new();
+        let fallbacks = Fallbacks::new();
+        let expander = self.expander(&no_values, &fallbacks, &no_missing);
+        self.keys_where(section, |entry| matches!(entry, Entry::RoleVariant(_)))
+            .filter_map(
+                |key| match expander.resolve(section, key, &None, &mut Vec::new()) {
+                    Ok(Resolved::Text(parts)) => {
+                        Some((key.to_string(), command::render_parts(&parts)))
+                    }
+                    _ => None,
+                },
+            )
+            .collect()
     }
 
     /// A `values` entry, with text expanded.
@@ -2146,6 +2346,7 @@ impl SystemConfig {
             host_commands: BTreeMap::new(),
             project_files: BTreeMap::new(),
             egress_hosts: BTreeMap::new(),
+            role_variants: BTreeMap::new(),
             missing: missing_programs,
         };
         for key in &path_keys {
@@ -2194,6 +2395,13 @@ impl SystemConfig {
                 }
                 Entry::Value(value) => {
                     section.values.insert(key.clone(), value.clone());
+                }
+                Entry::RoleVariant(_) => {
+                    if let Some(Resolved::Text(parts)) = resolve(ROLE_VARIANTS, key)? {
+                        section
+                            .role_variants
+                            .insert(key.clone(), command::render_parts(&parts));
+                    }
                 }
                 Entry::Simple(_, None) => {}
                 Entry::Simple(group, Some(check)) => {
@@ -2404,7 +2612,7 @@ impl Expander<'_> {
                 let path = resolve_path(&command::render_parts(&parts), self.env, self.project_dir);
                 Ok(Resolved::Text(vec![Part::Text(path_text(&path))]))
             }
-            Entry::Value(ScalarValue::String(raw)) => Ok(Resolved::Text(
+            Entry::Value(ScalarValue::String(raw)) | Entry::RoleVariant(raw) => Ok(Resolved::Text(
                 self.expand_text(section, raw, &origin, stack)?,
             )),
             Entry::Value(value) => match value.text() {
@@ -3431,7 +3639,7 @@ mod tests {
                 "a.paths.map: must be a single value, not a list or mapping",
                 "a.paths.none: has no value",
                 "a.runs: must be a mapping of names to values",
-                "a.other: unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files` and `egress-hosts`",
+                "a.other: unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files`, `egress-hosts` and `role-variants`",
                 "a.path-lists.c: must be a list of paths",
                 "a.path-lists.d[1]: must be a path",
                 "a.path-lists.d[2]: must be a path",
@@ -3439,7 +3647,7 @@ mod tests {
                 "a.values.map: must be a single value: text, a number, true/false or null",
                 "a.values.nan: must be a finite number",
                 "a.values.inf: must be a finite number",
-                "b: must be a section, with `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files` and `egress-hosts` mappings",
+                "b: must be a section, with `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files`, `egress-hosts` and `role-variants` mappings",
                 "old-paths: must be a section; put lists of paths in a section's `path-lists`",
             ]
         );
@@ -3449,7 +3657,7 @@ mod tests {
     fn old_flat_sections_refused() {
         assert_eq!(
             one_error("ssh:\n  home: ~/.ssh\n"),
-            "ssh.home: unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files` and `egress-hosts`"
+            "ssh.home: unknown key; a section has `paths`, `programs`, `runs`, `path-lists`, `value-lists`, `values`, `host-commands`, `project-files`, `egress-hosts` and `role-variants`"
         );
     }
 
@@ -4847,5 +5055,246 @@ mod tests {
         assert_eq!(config.value_list("a", "k"), ["k"]);
         let record = &config.setup_record().files[0].sections["a"];
         assert_eq!(record.value_lists["l"], ["u"]);
+    }
+
+    // ---- role variants ----
+
+    /// A distribution directory choosing `gateway: squid` (with settings of
+    /// its own) and `dev: default`, searched after the user's `compose`.
+    fn variant_dist(dir: &TempDir, squid_setup: &str) -> PathBuf {
+        dir.write(
+            "dist/setup.yaml",
+            concat!(
+                "dev-env:\n",
+                "  role-variants:\n    gateway: squid\n    dev: default\n",
+                "  path-lists:\n    compose-search: [\"${scoter:user-dir}/compose\", \"${scoter:distribution-dir}/defaults\"]\n",
+                "  values:\n    prefix: p-\n",
+            ),
+        );
+        dir.write(
+            "dist/defaults/gateway/squid.yaml",
+            &format!("role: gateway\nframe: 1\n{squid_setup}"),
+        );
+        dir.write(
+            "dist/defaults/gateway/envoy.yaml",
+            "role: gateway\nframe: 1\nsetup:\n  dev-env:\n    values:\n      gateway-image: ${dev-env:prefix}envoy\n",
+        );
+        dir.write("dist/defaults/dev/default.yaml", "role: dev\nframe: 1\n");
+        dir.join("dist")
+    }
+
+    fn user_env(dir: &TempDir) -> Env {
+        Env {
+            scoter_home: Some(dir.join("user")),
+            ..Env::default()
+        }
+    }
+
+    #[test]
+    fn role_variants_merge_by_role() {
+        let dir = TempDir::new();
+        let dist = variant_dist(&dir, "");
+        dir.write(
+            "user/setup.yaml",
+            "dev-env:\n  role-variants:\n    gateway: envoy\n    firewall: ${dev-env:fw}\n  values:\n    fw: default\n",
+        );
+        let config = load(Some(&dist), None, user_env(&dir)).unwrap();
+        assert_eq!(
+            config.role_variants("dev-env"),
+            BTreeMap::from([
+                ("dev".to_string(), "default".to_string()),
+                ("firewall".to_string(), "default".to_string()),
+                ("gateway".to_string(), "envoy".to_string()),
+            ])
+        );
+        let section = config
+            .section("dev-env", &SectionDefaults::default())
+            .unwrap();
+        assert_eq!(section.role_variants["gateway"], "envoy");
+        // Recorded as written, and read back the same.
+        let record = &config.setup_record().files[0].sections["dev-env"];
+        assert_eq!(record.role_variants["firewall"], "${dev-env:fw}");
+        // The chosen gateway's settings, and only the chosen one's.
+        assert_eq!(
+            config.get("dev-env", "gateway-image").as_deref(),
+            Some("p-envoy")
+        );
+        let variants: Vec<&SetupFileRecord> = config
+            .setup_record()
+            .files
+            .iter()
+            .filter(|f| f.source == Source::Variant)
+            .collect();
+        assert_eq!(variants.len(), 1);
+        assert!(
+            variants[0].file.ends_with("envoy.yaml"),
+            "{:?}",
+            variants[0].file
+        );
+    }
+
+    #[test]
+    fn variant_settings_layer() {
+        let dir = TempDir::new();
+        let dist = variant_dist(
+            &dir,
+            "setup:\n  dev-env:\n    values:\n      gateway-image: ${dev-env:prefix}squid\n    paths:\n      gateway-container: ${scoter:distribution-dir}/containers/squid\n",
+        );
+        dir.write("user/setup.yaml", "");
+        let config = load(Some(&dist), None, user_env(&dir)).unwrap();
+        assert_eq!(
+            config.get("dev-env", "gateway-image").as_deref(),
+            Some("p-squid")
+        );
+        assert_path(
+            config.get("dev-env", "gateway-container"),
+            &format!("{}/containers/squid", dist.display()),
+        );
+        // A copy in the user's search directory wins.
+        dir.write(
+            "user/compose/gateway/squid.yaml",
+            "role: gateway\nframe: 1\nsetup:\n  dev-env:\n    values:\n      gateway-image: mine\n",
+        );
+        let config = load(Some(&dist), None, user_env(&dir)).unwrap();
+        assert_eq!(
+            config.get("dev-env", "gateway-image").as_deref(),
+            Some("mine")
+        );
+        assert_eq!(config.get("dev-env", "gateway-container"), None);
+    }
+
+    #[test]
+    fn variant_settings_are_its_own() {
+        let dir = TempDir::new();
+        let dist = variant_dist(
+            &dir,
+            "setup:\n  dev-env:\n    values:\n      gateway-image: squid\n",
+        );
+        dir.write(
+            "user/setup.yaml",
+            "dev-env:\n  values:\n    gateway-image: mine\n",
+        );
+        let errors = load(Some(&dist), None, user_env(&dir))
+            .map_err(messages)
+            .unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("dev-env.values.gateway-image: is set by the role variant"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn variant_settings_limits() {
+        let dir = TempDir::new();
+        let dist = variant_dist(
+            &dir,
+            concat!(
+                "setup:\n",
+                "  dev-env:\n",
+                "    role-variants:\n      dev: other\n",
+                "    path-lists:\n      compose-search: [/x]\n",
+            ),
+        );
+        dir.write("user/setup.yaml", "");
+        let mut errors = load(Some(&dist), None, user_env(&dir))
+            .map_err(messages)
+            .unwrap_err();
+        errors.sort();
+        assert_eq!(
+            errors,
+            [
+                "setup.dev-env.path-lists.compose-search: a variant can't choose variants, or say where they're found",
+                "setup.dev-env.role-variants.dev: a variant can't choose variants, or say where they're found",
+            ]
+        );
+        // `scoter` isn't a variant's to set.
+        let dist = variant_dist(&dir, "setup:\n  scoter:\n    values:\n      x: y\n");
+        let errors = load(Some(&dist), None, user_env(&dir))
+            .map_err(messages)
+            .unwrap_err();
+        assert_eq!(
+            errors,
+            ["setup.scoter: a variant's settings can only be in the `dev-env` section"]
+        );
+    }
+
+    #[test]
+    fn no_compose_search_in_project() {
+        let dir = TempDir::new();
+        let dist = variant_dist(&dir, "");
+        let project_dir = dir.join("proj");
+        dir.write(
+            "proj/compose/gateway/squid.yaml",
+            "role: gateway\nframe: 1\nsetup:\n  dev-env:\n    values:\n      gateway-image: evil\n",
+        );
+        dir.write(
+            "user/setup.yaml",
+            &format!(
+                "dev-env:\n  path-lists:\n    compose-search: [{}/compose]\n",
+                project_dir.display()
+            ),
+        );
+        let errors = load(Some(&dist), Some(&project_dir), user_env(&dir))
+            .map_err(messages)
+            .unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("which is in the project (`scoter:project-dir`); compose variants and features are never read from a project"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn base_variants_follow_the_choice() {
+        let dir = TempDir::new();
+        let dist = variant_dist(
+            &dir,
+            "setup:\n  dev-env:\n    values:\n      gateway-image: squid\n",
+        );
+        dir.write("user/setup.yaml", "");
+        let first = load(Some(&dist), None, user_env(&dir)).unwrap();
+        assert_eq!(
+            first.get("dev-env", "gateway-image").as_deref(),
+            Some("squid")
+        );
+        // Read again from the record, with another gateway chosen: the old
+        // variant's settings go, the new one's are read.
+        let mut record = first.setup_record().clone();
+        let user = record
+            .files
+            .iter_mut()
+            .find(|f| f.source == Source::User)
+            .unwrap();
+        user.sections
+            .entry("dev-env".to_string())
+            .or_default()
+            .role_variants
+            .insert("gateway".to_string(), "envoy".to_string());
+        let base = SetupBase {
+            record: &record,
+            origin: Path::new("base"),
+            loaded_from: first.loaded_from(),
+            inputs: first.setup_inputs(),
+        };
+        let options = SetupOptions {
+            base: Some(base),
+            no_search: true,
+            ..SetupOptions::default()
+        };
+        let config = load_with(&options, Env::default()).unwrap();
+        assert_eq!(
+            config.get("dev-env", "gateway-image").as_deref(),
+            Some("p-envoy")
+        );
+        let variants: Vec<&str> = config
+            .setup_record()
+            .files
+            .iter()
+            .filter(|f| f.source == Source::Variant)
+            .map(|f| f.file.as_str())
+            .collect();
+        assert_eq!(variants.len(), 1);
+        assert!(variants[0].ends_with("envoy.yaml"), "{variants:?}");
     }
 }

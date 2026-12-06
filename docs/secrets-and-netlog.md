@@ -7,35 +7,21 @@ This page shows how to set it up, and how to see what the container does through
 
 ## Choosing the seekrit gateway
 
-Squid is the default gateway.  It only sees which host a connection goes to, and can't fill in secrets.  To use the seekrit gateway, copy its settings, which the distribution's `setup.yaml` has in a comment under `dev-env`, into your own [setup file](system-config-file.md):
+Squid is the default gateway.  It only sees which host a connection goes to, and can't fill in secrets.  To use the seekrit gateway, choose its variant in your own [setup file](system-config-file.md):
 
 ```yaml
 dev-env:
-    paths:
-        network-gateway: ${scoter:distribution-dir}/containers/network-gateway-seekrit
-    values:
-        network-gateway-image: ${dev-env-image-prefix}network-gateway-seekrit
-        network-gateway-name: seekrit
-        network-gateway-config-mount: /user-space/gateway/seekrit-proxy.toml
-        network-gateway-reads-tls: 'yes'
-    runs:
-        network-gateway-write-config:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_seekrit.py
-            - '{x:universal}'
-            - '{x:output}'
-        network-gateway-post-start:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_postrun_seekrit.py
-            - '{x:universal}'
-            - '{x:gateway-container}'
+    role-variants:
+        gateway: seekrit
 ```
+
+The variant ([`gateway/seekrit.yaml`](../dist-files/defaults/gateway/seekrit.yaml)) carries the gateway's settings: its container, its image, and the scripts that write its configuration and give it its secrets.  `scoter compose list` lists the variants.
 
 The gateway is part of what a pull records, so pull your projects again after the change.  The first run builds the gateway's image, which compiles seekrit-proxy: it takes a while.
 
 ### Or the Envoy gateway
 
-The Envoy gateway fills in secrets too, with its own secrets filter.  Its settings are in the same comment in the distribution's `setup.yaml`, with `network-gateway-post-start` running `gateway_postrun_envoy.py`.  It differs from the seekrit gateway in three ways:
+The Envoy gateway fills in secrets too, with its own secrets filter.  Choose it with `role-variants: {gateway: envoy}`; its variant ([`gateway/envoy.yaml`](../dist-files/defaults/gateway/envoy.yaml)) runs `gateway_postrun_envoy.py` as its `network-gateway-post-start`.  It differs from the seekrit gateway in three ways:
 
 * It fills a placeholder only into a request's **header values**.  One in the path or query string is refused, and one in the body is sent as it is, never filled.
 * Your secret store must give the **values** (`[secrets]`): it can't use a seekrit.dev token.

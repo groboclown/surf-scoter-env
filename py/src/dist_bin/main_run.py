@@ -8,7 +8,6 @@ import contextlib
 import datetime
 import json
 import os
-import re
 import shutil
 import subprocess  # nosec: B404  #  We know the issues around running subprocesses.
 import sys
@@ -22,6 +21,7 @@ from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
     checks,
+    compose,
     defaults,
     fileutil,
     gateway,
@@ -29,6 +29,7 @@ from surf_scoter_lib import (
     gen_parser,
     generator,
     jdata,
+    log,
     persistent_store,
     review,
     run_config,
@@ -57,14 +58,6 @@ CONTAINER_POLL_SECONDS = 1.0
 # `inspect-container`'s exit code while the container isn't there yet.
 EXIT_CONTAINER_NOT_FOUND = 125
 
-# What a single-quoted value in the compose `.env` file can't hold: a control
-# character (a newline adds a line, DEV-2), the closing quote, or the escapes
-# python-dotenv (podman-compose) decodes inside single quotes.  Inside single
-# quotes, `$` and `#` are text.  The project's values, the mount points, are
-# also held to `CONTAINER_PATH`, as the generator holds them.
-ENV_VALUE_REFUSED = re.compile(r"[\x00-\x1f\x7f']|\\[\\']")
-# A container mount point, as the generator checks it.
-CONTAINER_PATH = re.compile(r"(/[A-Za-z0-9._-]+)+")
 
 @dataclass(frozen=True)
 class BuildPlan:
@@ -92,6 +85,13 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
     config = prepared.config
     staged = prepared.staged
     vcs_section = config.get_vcs_section()
+
+    # The compose file, before anything is built: its risks are yours to
+    # accept, or not.
+    assembly = _assemble(config, args.policy_mode)
+    if assembly is None:
+        fileutil.rm(staged)
+        return 1
 
     # The environment is named by the project: one run of it at a time.
     try:
@@ -188,18 +188,14 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
             config, resources_dir / GATEWAY_CONFIG_FILE, ca_cert=ca_cert, ca_key=ca_key,
         )
 
-        # Setup the .env file in the resources directory.
-        _write_compose_env_file(
-            config=config, file=resources_dir / defaults.COMPOSE_ENV_FILENAME,
-            host=host, clone_dir=clone_dir, volume=volume,
-            settings_dir=setup_dir, gateway_config=gateway_config,
-            gateway_ca_dir=gateway_start.gateway_ca_dir(resources_dir, reads_tls),
-            ca_cert=ca_cert, secret_names=_secret_names(config),
-        )
-
-        # Setup the docker-compose file in the resources directory.
-        shutil.copyfile(
-            config.require_path("dev-env", "docker-compose"),
+        # The compose file, with the run's values filled in.
+        compose.write(
+            compose.render(assembly.document, run_values(
+                config=config, host=host, clone_dir=clone_dir, volume=volume,
+                settings_dir=setup_dir, gateway_config=gateway_config,
+                gateway_ca_dir=gateway_start.gateway_ca_dir(resources_dir, reads_tls),
+                ca_cert=ca_cert, secret_names=_secret_names(config),
+            )),
             resources_dir / defaults.DOCKER_COMPOSE_FILENAME,
         )
 
@@ -215,7 +211,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
             active_envs.update_environ(EnvironmentDesc(
                 host=host,
 
-                # See _write_compose_env_file
+                # See run_values
                 dev_env_name=host,
                 firewall_router_name=f"{host}-fr",
                 network_gateway_name=f"{host}-ng",
@@ -225,7 +221,6 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
                 project_clone_dir=str(clone_dir),
                 setup_dir=str(setup_dir),
                 compose_file=str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME),
-                compose_env_file=str(resources_dir / defaults.COMPOSE_ENV_FILENAME),
                 dev_env_ssh_port=str(config.dev_container_sshd_port()),
                 dev_env_ssh_user=config.dev_container_str("user"),
                 created_at=datetime.datetime.now().isoformat(),
@@ -242,14 +237,11 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
         raise
 
     # -- start the containers
-    # Start the docker-compose.yaml (daemon mode).
+    # Start the assembled compose file (daemon mode).
     print("Starting the environment cluster...")
     config.run_command(
         "docker", "compose-up",
-        template={
-            "env-file": str(resources_dir / defaults.COMPOSE_ENV_FILENAME),
-            "compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME),
-        },
+        template={"compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME)},
         capture=Capture.NONE,
     )
 
@@ -293,10 +285,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
     print("Stopping the environment cluster...")
     config.run_command(
         "docker", "compose-down",
-        template={
-            "env-file": str(resources_dir / defaults.COMPOSE_ENV_FILENAME),
-            "compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME),
-        },
+        template={"compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME)},
     )
     # The gateway's CA: its key signs certificates the dev container trusted.
     gateway_start.remove_ca(resources_dir)
@@ -620,7 +609,7 @@ def _point_clone_at_bundle(
     if not config.has_run(vcs_section, "set-clone-origin"):
         return
     mount = config.dev_container_mounts().get("setup")
-    if mount is None or not _is_container_path(mount):
+    if mount is None or not compose.is_container_path(mount):
         raise ConfigErr(f"dev-env.yaml's `mounts: setup` isn't a plain container path: {mount!r}")
     config.run_command(
         vcs_section, "set-clone-origin", cwd=setup_dir,
@@ -780,67 +769,74 @@ def _write_gateway_config(config: UserConfig, output: Path, *, ca_cert: Path, ca
     return output
 
 
-def _write_compose_env_file(
+def _assemble(config: UserConfig, mode: str | None) -> compose.Assembly | None:
+    """The compose file the setup chooses, if its risks are accepted; None, having said why, if not."""
+    try:
+        assembly = compose.assemble(config)
+        mode = compose.policy_mode(config, mode)
+    except ConfigErr as err:
+        print(err, file=sys.stderr)
+        return None
+    for warning in assembly.warnings:
+        log.warning(f"Warning: {warning}")
+    if not compose.check_policy(assembly.findings, mode, compose.accepted_risks(config)):
+        return None
+    return assembly
+
+
+def run_values(
     *,
-    config: UserConfig, file: Path,
+    config: UserConfig,
     host: str, clone_dir: Path, volume: str, settings_dir: Path, gateway_config: Path,
     gateway_ca_dir: Path, ca_cert: Path, secret_names: Sequence[str],
-) -> None:
-    """Write the settings the docker-compose file uses to its `.env` file.
+) -> dict[str, str]:
+    """The run's values, for the compose file's `${run:NAME}`.
 
-    Most of them have well-defined meanings that every docker-compose file must use.
-    Each value is checked, then single-quoted, so compose reads it as text.
+    The mount points come from the dev container's `dev-env.yaml` and the
+    setup, so they're held to plain container paths, as the generator holds
+    them.
     """
     mounts = config.dev_container_mounts()
     for key in ("project-clone", "persistent-store", "setup"):
         if key not in mounts:
             raise ConfigErr(f"dev-env.yaml has no `mounts: {key}`; it has {sorted(mounts)}")
-        if not _is_container_path(mounts[key]):
+        if not compose.is_container_path(mounts[key]):
             raise ConfigErr(f"dev-env.yaml's `mounts: {key}` isn't a plain container path: {mounts[key]!r}")
     gateway_mount = config.require_value("dev-env", "network-gateway-config-mount")
-    if not _is_container_path(gateway_mount):
+    if not compose.is_container_path(gateway_mount):
         raise ConfigErr(f"`dev-env: values: network-gateway-config-mount` isn't a plain container path: {gateway_mount!r}")
+    port_env = config.dev_container_sshd_port_env() or "SSHD_PORT_ENV_UNSET"
+    if not compose.is_env_name(port_env):
+        raise ConfigErr(f"dev-env.yaml's sshd port variable isn't a variable's name: {port_env!r}")
 
-    lines: dict[str, str] = {
-        # Image tags
-        #   from _build_containers above
-        "FIREWALL_ROUTER": config.require_value("dev-env", "firewall-router-image"),
-        "NETWORK_GATEWAY": config.require_value("dev-env", "network-gateway-image"),
-        "DEV_ENV": config.require_value("dev-env", "dev-env-image-prefix") + host,
-
-        # Container name
-        "FIREWALL_ROUTER_NAME": f"{host}-fr",
-        "NETWORK_GATEWAY_NAME": f"{host}-ng",
-        "CONTAINER_NAME": host,
-
-        # File paths and the volume
-        "PROJECT_CLONE_HOST": str(clone_dir),
-        "SETTINGS_HOST": str(settings_dir),
-        "GATEWAY_CONFIG_HOST": str(gateway_config),
-        "GATEWAY_CA_HOST": str(gateway_ca_dir),
-        "GATEWAY_CA_CERT_HOST": str(ca_cert),
-        "PERSISTENT_STORE_VOLUME": volume,
-
-        # Mount points
-        "PROJECT_CLONE_CONTAINER": mounts["project-clone"],
-        "PERSISTENT_STORE_CONTAINER": mounts["persistent-store"],
-        "SETTINGS_CONTAINER": mounts["setup"],
-        "GATEWAY_CONFIG_CONTAINER": gateway_mount,
-
-        # Limits
-        "PIDS_LIMIT": config.require_value("dev-env", "pids-limit"),
-        "MEM_LIMIT": config.require_value("dev-env", "mem-limit"),
-        "CPUS": config.require_value("dev-env", "cpus"),
-        "LOGGING_MAX_SIZE": config.require_value("dev-env", "logging-max-size"),
-
-        # Environment variables
-        "SSHD_PORT_ENV": (config.dev_container_sshd_port_env() or "SSHD_PORT_ENV_UNSET"),
-        "SSHD_PORT": (config.dev_container_sshd_port() or "not set"),
+    return {
+        # Image tags, from _build_containers.
+        "firewall-image": config.require_value("dev-env", "firewall-router-image"),
+        "gateway-image": config.require_value("dev-env", "network-gateway-image"),
+        "dev-image": config.require_value("dev-env", "dev-env-image-prefix") + host,
+        # Container names.
+        "firewall-name": f"{host}-fr",
+        "gateway-name": f"{host}-ng",
+        "container-name": host,
+        # Host paths, and the volume.
+        "project-clone-host": str(clone_dir),
+        "settings-host": str(settings_dir),
+        "gateway-config-host": str(gateway_config),
+        "gateway-ca-host": str(gateway_ca_dir),
+        "gateway-ca-cert-host": str(ca_cert),
+        "persistent-store-volume": volume,
+        # Mount points.
+        "project-clone-container": mounts["project-clone"],
+        "persistent-store-container": mounts["persistent-store"],
+        "settings-container": mounts["setup"],
+        "gateway-config-container": gateway_mount,
+        # The dev container's environment.
+        "sshd-port-env": port_env,
+        "sshd-port": config.dev_container_sshd_port() or "not set",
         # Names only, each checked (see `gateway.Rule`): the dev container
         # makes each one's `{{seekrit:NAME}}` placeholder.
-        "SECRET_NAMES": " ".join(secret_names),
+        "secret-names": " ".join(secret_names),
     }
-    file.write_text("".join(env_line(k, v) for k, v in lines.items()), encoding="utf-8")
 
 
 def _secret_names(config: UserConfig) -> list[str]:
@@ -849,27 +845,6 @@ def _secret_names(config: UserConfig) -> list[str]:
     for rule in gateway.rules_from(config):
         names.extend(name for name in rule.secrets if name not in names)
     return names
-
-
-def env_line(key: str, value: str) -> str:
-    """`KEY='value'` and a newline, for a compose `.env` file.
-
-    Refuses a value compose could read as more than text: a newline would
-    add a line (DEV-2), and a quote would end the value early.
-    """
-    if ENV_VALUE_REFUSED.search(value):
-        raise ConfigErr(
-            f"Won't write {key}={value!r} into the compose .env file: it has a control "
-            "character, a `'`, or a backslash before a backslash or `'`."
-        )
-    return f"{key}='{value}'\n"
-
-
-def _is_container_path(path: str) -> bool:
-    """Whether `path` is a plain absolute container path, without `.` or `..` parts."""
-    return bool(CONTAINER_PATH.fullmatch(path)) and not any(
-        part in (".", "..") for part in path.split("/")
-    )
 
 
 def main(argv: Sequence[str]) -> int:
@@ -920,6 +895,17 @@ def main(argv: Sequence[str]) -> int:
         action="store",
         dest="vs_settings",
         help="Update your VS user settings file to run in this container.",
+    )
+    parser.add_argument(
+        "--policy-mode",
+        choices=compose.POLICY_MODES,
+        dest="policy_mode",
+        default=None,
+        help=(
+            "What to do when the compose file takes a risk (a host mount, a device, ...): "
+            "`warn` and run, `prompt` whether to run, or `stop`.  Overrides "
+            "`dev-env: values: policy-mode`."
+        ),
     )
     args = parser.parse_args(argv)
     return run_env_runner(config, args)

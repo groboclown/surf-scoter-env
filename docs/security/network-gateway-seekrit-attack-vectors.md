@@ -23,7 +23,7 @@ Beyond the [network's](network-attack-vectors.md#attacker-goals), code in the de
 | Responses from read hosts | The upstream servers | seekrit-proxy's response redaction |
 | DNS answers for allowed hosts | Whoever runs those domains' DNS | seekrit-proxy's egress gate, [`egress.nft`](../../containers/firewall-router/egress.nft) |
 | The secret values, or a seekrit.dev token | Your secret store (`project-state: paths: secret-store`), its commands | [`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py), with the store and delivery in [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py), `docker: runs: exec-stdin`, the gateway's inject socket |
-| The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml) |
+| The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`frame.yaml`](../../dist-files/defaults/frame.yaml) |
 | The gateway's source | seekrit's upstream, and Surf Scoter's patches | [`network-gateway-seekrit/Dockerfile`](../../containers/network-gateway-seekrit/Dockerfile) |
 
 
@@ -61,7 +61,7 @@ The project only names a secret; you decide whether your store has a value for i
 ### SEEKRIT-2: Secrets in the gateway's memory, and their delivery
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** the inject socket (patch 0002, `src/inject.rs`); [`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/seekrit` tmpfs in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** the inject socket (patch 0002, `src/inject.rs`); [`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/seekrit` tmpfs in the [`gateway/seekrit.yaml`](../../dist-files/defaults/gateway/seekrit.yaml) variant.
 
 The values (or a seekrit.dev token) reach the gateway only after it starts: `scoter` runs the store's commands on your host, and sends one JSON document on the standard input of `docker exec -i GATEWAY /seekrit-proxy inject`, which passes it over a Unix socket in a private tmpfs to the proxy.  The socket checks that the caller is the gateway's own user, takes one delivery, then is closed and removed: a second `inject` can't swap the values.  The values are never in the gateway's configuration, environment, image or files, nor on any command line, so `docker inspect` and `docker cp` find nothing ([`07-seekrit-gateway`](../../integration-tests/07-seekrit-gateway/run.sh) checks).  Until the delivery, a request with a placeholder is refused with `503`, never forwarded with the placeholder in it.
 
@@ -79,7 +79,7 @@ What's left:
 ### SEEKRIT-3: The interception CA
 
 **Severity:** Medium.  **Status:** Mitigated.
-**Where:** `make_ca`, `private_ancestor` and `gateway_ca_dir` in [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py); `dev-env: runs: network-gateway-mk-ca` and `values: network-gateway-reads-tls` in [`setup.yaml`](../../dist-files/setup.yaml); the CA mounts in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml); CA loading (patch 0006).
+**Where:** `make_ca`, `private_ancestor` and `gateway_ca_dir` in [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py); `dev-env: runs: network-gateway-mk-ca` and `values: network-gateway-reads-tls` in [`setup.yaml`](../../dist-files/setup.yaml); the CA mounts in [`frame.yaml`](../../dist-files/defaults/frame.yaml); CA loading (patch 0006).
 
 The dev container trusts the run's CA for every host, and the gateway holds its key, so the gateway, or anything that gets the key, can intercept any TLS the container makes, not only the hosts with `https` rules.  The CA is new for each run (EC P-256, 30 days), and removed when the run ends, is killed, or is cleaned up.  The gateway runs as its own user, which can't read a key only you can, so the key it's given is readable by others (mode 644, in a 755 directory), and `scoter run` refuses unless a directory above it is yours alone (the project state directory is, by default).  The certificate has no name constraints: it could sign for any host.
 
@@ -101,7 +101,7 @@ A host that reflects a request back (an echo endpoint, an error page quoting a h
 ### SEEKRIT-5: A subverted gateway
 
 **Severity:** Medium.  **Status:** Mitigated (N4).
-**Where:** [`network-gateway-seekrit/Dockerfile`](../../containers/network-gateway-seekrit/Dockerfile), [`egress.nft`](../../containers/firewall-router/egress.nft), the `gateway` service in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** [`network-gateway-seekrit/Dockerfile`](../../containers/network-gateway-seekrit/Dockerfile), [`egress.nft`](../../containers/firewall-router/egress.nft), the `gateway` service in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 seekrit-proxy parses hostile HTTP and TLS from the dev container, and from upstream servers.  If it's subverted, it holds what [SQUID-2](network-gateway-squid-attack-vectors.md#squid-2-a-subverted-squid) can't: the plaintext of read hosts, the secrets, and the CA key ([SEEKRIT-3](#seekrit-3-the-interception-ca)).  The firewall still limits it to TCP 443 on public IPv4 addresses, so it can send them only to some public host on 443.  It runs as an unprivileged user, with no capabilities, on a `scratch` image with no shell.
 
@@ -182,4 +182,4 @@ Changes to these files can weaken the seekrit gateway, and need a security revie
 * [`py/src/dist_bin/gateway_seekrit.py`](../../py/src/dist_bin/gateway_seekrit.py): what the gateway is told to allow, read and fill in.
 * [`py/src/dist_bin/surf_scoter_lib/gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py), [`py/src/dist_bin/gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py) and [`py/src/dist_bin/main_gateway_post_start.py`](../../py/src/dist_bin/main_gateway_post_start.py): the secret store, and the values' delivery (shared with the Envoy gateway).
 * [`py/src/dist_bin/surf_scoter_lib/gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py): the run's CA.
-* The gateway's mounts and tmpfs in [`dist-files/defaults/docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml), and the CA and placeholder handling in [`containers/dev-env/entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
+* The gateway's mounts in [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) and its tmpfs in [`gateway/seekrit.yaml`](../../dist-files/defaults/gateway/seekrit.yaml), and the CA and placeholder handling in [`containers/dev-env/entrypoint.sh`](../../containers/dev-env/entrypoint.sh).

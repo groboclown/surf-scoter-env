@@ -134,7 +134,7 @@ Container paths must be inside the project clone's mount (the effective `mounts:
 
 **Red team:** try relative paths, `..`, repeated separators, symlink chains, dangling symlinks, hard links to files outside the clone, very long paths and non-UTF-8 names.
 
-The container's persistent store is a container volume, not a host directory, so it has no host path to map to: a path there is refused like any other outside the clone.  The mount points can't be inside one another, so no part of the clone's mount is really another mount ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file)).  `within: project-clone`, `allowed` patterns and `cwd: allowed-project-clone-dirs` are relative to the clone's root.
+The container's persistent store is a container volume, not a host directory, so it has no host path to map to: a path there is refused like any other outside the clone.  The mount points can't be inside one another, so no part of the clone's mount is really another mount ([DEV-2](dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file)).  `within: project-clone`, `allowed` patterns and `cwd: allowed-project-clone-dirs` are relative to the clone's root.
 
 **When changing this code:** every file of the clone a host process uses must be reached through `clone_path`, never by path.  Add tests for any new `within` mode.
 

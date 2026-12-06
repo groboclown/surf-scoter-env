@@ -1,0 +1,216 @@
+# The compose frame: the structure every dev environment is assembled on
+# (`scoter run`, `scoter compose`).  Part of the installation: edit it here,
+# never per project.  See docs/security/settings.md before changing it.
+#
+#   * `compose` is the skeleton: the three services, how they're wired, and
+#     the defenses every one of them keeps.  `${run:NAME}` values are filled
+#     in by `scoter run`; any other `$` is written as text.
+#   * `options` adds compose content chosen by a setup value
+#     (`dev-env: values: OPTION`).
+#   * `requires` names what each role's variant must give its service.
+#   * `roles` says what each role's variant (`ROLE/NAME.yaml`, chosen by
+#     `dev-env: role-variants`) may change in its service.  A variant's own
+#     `rules` say what features and your per-project settings may change on
+#     top of it, and must stay within these.
+#
+# Rules are keyed by dotted paths in the service (`logging.options.max-size`),
+# each with what may be done there:
+#   set: KIND    set or change the value
+#   add: KIND    add items (lists) or entries (maps); KIND applies to each
+#   drop: KIND   remove items or entries
+#   risk: {id: NAME, level: 0.0-10.0}   using the rule is a finding at `level`
+# KIND is one of `any`, `text`, `path` (a container path), `{range: [MIN, MAX]}`
+# (numbers, or sizes such as 64m), `{enum: [...]}`, or `{environment: {...}}`
+# (a map checked entry by entry, by name).
+#
+# Bump `version` with any change a variant or feature written for the old
+# frame wouldn't fit.
+version: 1
+
+compose:
+  services:
+    firewall:
+      image: "${run:firewall-image}"
+      container_name: "${run:firewall-name}"
+      cap_drop: [ALL]
+      security_opt:
+        - no-new-privileges:true
+      networks:
+        isolated:
+          # The dev container reaches the gateway, which shares this
+          # container's network, by this name.
+          aliases: [gateway]
+        uplink: {}
+
+    gateway:
+      # Its configuration comes from the project's egress rules, made by the
+      # gateway variant's `dev-env: runs: network-gateway-write-config`.
+      image: "${run:gateway-image}"
+      container_name: "${run:gateway-name}"
+      # The firewall's network, so everything it sends passes the firewall.
+      network_mode: "service:firewall"
+      depends_on:
+        firewall:
+          condition: service_healthy
+      cap_drop: [ALL]
+      security_opt:
+        - no-new-privileges:true
+      # The long form, so no value can add mount options.
+      volumes:
+        - type: bind
+          source: "${run:gateway-config-host}"
+          target: "${run:gateway-config-container}"
+          read_only: true
+        # The run's CA, for a gateway that looks inside TLS
+        # (`dev-env: values: network-gateway-reads-tls`); an empty directory
+        # for any other, so it never holds the key.
+        - type: bind
+          source: "${run:gateway-ca-host}"
+          target: /user-space/ca
+          read_only: true
+
+    dev:
+      # The dev container's image, built from the project's dev container.
+      image: "${run:dev-image}"
+      # The name you connect to with `ssh`, and that the host connects to
+      # with `docker exec`.
+      container_name: "${run:container-name}"
+      # Only the isolated network: everything out goes through the gateway.
+      networks: [isolated]
+      depends_on: [gateway]
+      cap_drop: [ALL]
+      security_opt:
+        - no-new-privileges:true
+      environment:
+        HTTP_PROXY: http://gateway:3128
+        HTTPS_PROXY: http://gateway:3128
+        http_proxy: http://gateway:3128
+        https_proxy: http://gateway:3128
+        NO_PROXY: ""
+        no_proxy: ""
+        "${run:sshd-port-env}": "${run:sshd-port}"
+        # Where the mounts are, for the container's start-up script.
+        SCOTER_PROJECT_CLONE: "${run:project-clone-container}"
+        SCOTER_PERSISTENT_STORE: "${run:persistent-store-container}"
+        # The gateway's CA, which the start-up script adds to the trusted ones
+        # (`/run/scoter-ca/ca-bundle.pem`), and the tools' settings for it.
+        SCOTER_GATEWAY_CA: /etc/scoter/gateway-ca.pem
+        NODE_EXTRA_CA_CERTS: /etc/scoter/gateway-ca.pem
+        SSL_CERT_FILE: /run/scoter-ca/ca-bundle.pem
+        REQUESTS_CA_BUNDLE: /run/scoter-ca/ca-bundle.pem
+        CURL_CA_BUNDLE: /run/scoter-ca/ca-bundle.pem
+        GIT_SSL_CAINFO: /run/scoter-ca/ca-bundle.pem
+        # The secrets the egress rules name: each ssh session gets
+        # `NAME={{seekrit:NAME}}`, which the gateway fills in.  Names only.
+        SCOTER_SECRET_NAMES: "${run:secret-names}"
+      # The long form, so no value can add mount options.  The persistent
+      # store is a volume, not a host directory: host commands can't reach it.
+      volumes:
+        - type: bind
+          source: "${run:project-clone-host}"
+          target: "${run:project-clone-container}"
+        - type: bind
+          source: "${run:settings-host}"
+          target: "${run:settings-container}"
+          read_only: true
+        - type: bind
+          source: "${run:gateway-ca-cert-host}"
+          target: /etc/scoter/gateway-ca.pem
+          read_only: true
+        - type: volume
+          source: persistent-store
+          target: "${run:persistent-store-container}"
+
+  volumes:
+    # Made by `scoter run` (`docker: runs: create-volume`) and kept between
+    # runs: `external`, so `compose down --volumes` leaves it, and named in
+    # full, so compose doesn't prefix it with its project name, which is the
+    # same for every environment.
+    persistent-store:
+      external: true
+      name: "${run:persistent-store-volume}"
+
+  networks:
+    isolated:
+      # Docker assigns the subnet per environment; the firewall finds it at
+      # startup.
+      internal: true
+    uplink:
+      driver: bridge
+
+options:
+  # `dev-env: values: container-engine`: the container tool `docker: programs:
+  # exec` runs.
+  container-engine:
+    podman:
+      services:
+        dev:
+          # Rootless Podman maps the host user to container root by default,
+          # so bind mounts show up as owned by root.  keep-id maps the host
+          # user to the container's user (1000) instead.
+          userns_mode: "keep-id:uid=1000,gid=1000"
+    docker: {}
+
+requires:
+  # The gateway starts once the firewall is healthy (its rules are in place).
+  firewall: [healthcheck]
+
+roles:
+  firewall:
+    cap_add: {add: {enum: [NET_ADMIN]}}
+    healthcheck: {set: any}
+    pids_limit: {set: {range: [1, 1024]}}
+    mem_limit: {set: {range: [8m, 1g]}}
+    logging.options.max-size: {set: {range: [1m, 1g]}}
+    restart: {set: {enum: ["no", unless-stopped, always, on-failure]}}
+
+  gateway:
+    pids_limit: {set: {range: [1, 4096]}}
+    mem_limit: {set: {range: [16m, 4g]}}
+    logging.options.max-size: {set: {range: [1m, 1g]}}
+    restart: {set: {enum: ["no", unless-stopped, always, on-failure]}}
+    # Where a gateway keeps sockets only it uses (in memory).
+    tmpfs: {add: text}
+
+  dev:
+    cpus: {set: {range: [0.5, 256]}}
+    mem_limit: {set: {range: [256m, 1t]}}
+    memswap_limit: {set: {range: [256m, 1t]}}
+    pids_limit: {set: {range: [64, 1000000]}}
+    shm_size: {set: {range: [64m, 256g]}}
+    logging.options.max-size: {set: {range: [1m, 1g]}}
+    restart: {set: {enum: ["no"]}}
+    read_only: {set: {enum: [true]}}
+    environment:
+      add:
+        environment:
+          names: env
+          values: text
+          # The gateway and its CA: the only way out, and how it's trusted.
+          blocked:
+            - HTTP_PROXY
+            - HTTPS_PROXY
+            - http_proxy
+            - https_proxy
+            - NO_PROXY
+            - no_proxy
+            - ALL_PROXY
+            - all_proxy
+            - "SCOTER_*"
+            - NODE_EXTRA_CA_CERTS
+            - SSL_CERT_FILE
+            - SSL_CERT_DIR
+            - REQUESTS_CA_BUNDLE
+            - CURL_CA_BUNDLE
+            - GIT_SSL_CAINFO
+            - GIT_SSL_NO_VERIFY
+            - NODE_TLS_REJECT_UNAUTHORIZED
+          risk:
+            # Code every program loads.
+            6.0: [LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT]
+          unlisted: 0.0
+    tmpfs: {add: any}
+    volumes: {add: any, risk: {id: host-mounts, level: 5.0}}
+    security_opt: {add: text, risk: {id: security-opt, level: 5.0}}
+    devices: {add: any, risk: {id: devices, level: 8.0}}
+    deploy.resources.reservations.devices: {add: any, risk: {id: devices, level: 8.0}}

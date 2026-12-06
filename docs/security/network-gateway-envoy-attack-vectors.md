@@ -19,7 +19,7 @@ For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.i
 | The secret values | Your secret store (`project-state: paths: secret-store`), its commands | [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py), with the store and delivery in [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py) (shared with the seekrit gateway), `docker: runs: exec-stdin`, `envoy-inject`, the inject listener |
 | The read hosts' certificates and keys | `network-gateway-mk-leaf`, with the run's CA | `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); the gateway's configuration file |
 | DNS answers for allowed names | Whoever runs those domains' DNS | [`egress.nft`](../../containers/firewall-router/egress.nft) only |
-| The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml), `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
+| The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`frame.yaml`](../../dist-files/defaults/frame.yaml), `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
 | The gateway's image | Envoy's upstream | [`network-gateway-envoy/Dockerfile`](../../containers/network-gateway-envoy/Dockerfile), pinned by digest |
 | The secrets filter and `envoy-inject` | Surf Scoter's source, and its crates (`Cargo.lock`) | [`network-gateway-envoy/secrets`](../../containers/network-gateway-envoy/secrets/), built in the image's first stage |
 
@@ -140,7 +140,7 @@ Each read host's certificate key is in the gateway's configuration, which the ga
 ### ENVOY-8: The gateway's memory, held by slow readers
 
 **Severity:** Low.  **Status:** Mitigated.
-**Where:** `HTTP2_WINDOWS` and `MAX_CONCURRENT_STREAMS` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); `mem_limit` in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** `HTTP2_WINDOWS` and `MAX_CONCURRENT_STREAMS` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); `mem_limit` in the [`gateway/envoy.yaml`](../../dist-files/defaults/gateway/envoy.yaml) variant.
 
 Reading a host puts Envoy between two connections.  With Envoy's default HTTP/2 stream window (256 MiB), an upstream sends a whole response into the gateway's memory however slowly the container reads it: measured, 20 slow readers held 160 MB.  The windows are set to 1 MiB a stream and 4 MiB a connection, both ways, with at most 100 streams on a connection from the container; 20 slow readers then hold about 30 MB.  The container can still use up the gateway's memory with enough slow connections, which stops its own network until the gateway restarts; nothing else.
 
@@ -162,7 +162,7 @@ For a read host, the access log has each request's method and path, which may ca
 ### ENVOY-10: Secrets in the gateway's memory, and their delivery
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** the inject mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs); [`envoy-inject`](../../containers/network-gateway-envoy/secrets/inject/src/main.rs); `_inject_listener` and `secrets_filter` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/envoy` tmpfs in [`docker-compose.yaml`](../../dist-files/defaults/docker-compose.yaml).
+**Where:** the inject mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs); [`envoy-inject`](../../containers/network-gateway-envoy/secrets/inject/src/main.rs); `_inject_listener` and `secrets_filter` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/envoy` tmpfs in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 As [SEEKRIT-2](network-gateway-seekrit-attack-vectors.md#seekrit-2-secrets-in-the-gateways-memory-and-their-delivery): the values reach the gateway only after it starts.  `scoter` runs the store's commands on your host, and sends one JSON document on the standard input of `docker exec -i GATEWAY /usr/local/bin/envoy-inject`, which passes it over a Unix socket (`/run/envoy/inject.sock`, mode 0600, in a tmpfs) to the inject listener.  The values are never in the gateway's configuration, environment, image or files, nor on any command line ([`09-envoy-secrets`](../../integration-tests/09-envoy-secrets/run.sh) checks).  Until the delivery, a request with a placeholder is refused with `503`, never forwarded with the placeholder in it.  Envoy can't use a seekrit.dev token: the store must give the values.
 

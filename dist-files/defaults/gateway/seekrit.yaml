@@ -1,0 +1,40 @@
+# The seekrit gateway (containers/network-gateway-seekrit): looks inside TLS
+# to check a request and fill in secrets.
+role: gateway
+frame: 1
+description: seekrit-proxy; reads TLS, checks requests and fills in secrets
+setup:
+  dev-env:
+    paths:
+      network-gateway: ${scoter:distribution-dir}/containers/network-gateway-seekrit
+    values:
+      network-gateway-image: ${dev-env-image-prefix}network-gateway-seekrit
+      network-gateway-name: seekrit
+      network-gateway-config-mount: /user-space/gateway/seekrit-proxy.toml
+      network-gateway-reads-tls: 'yes'
+    runs:
+      network-gateway-write-config:
+        - ${python:script}
+        - ${scoter:distribution-bin-dir}/gateway_seekrit.py
+        - '{x:universal}'
+        - '{x:output}'
+      network-gateway-post-start:
+        - ${python:script}
+        - ${scoter:distribution-bin-dir}/gateway_postrun_seekrit.py
+        - '{x:universal}'
+        - '{x:gateway-container}'
+service:
+  pids_limit: 128
+  mem_limit: 256m
+  logging:
+    options:
+      max-size: 10m
+  restart: unless-stopped
+  # Where the gateway makes a socket only it uses, to take its secrets once,
+  # after it starts; held in memory only.  Sticky and open, as the gateway's
+  # own user makes its socket in it (the socket itself is the user's alone).
+  # The short form, so the runtime reads `mode` as octal, whichever compose
+  # reads this.
+  tmpfs:
+    - /run/seekrit:mode=1777,size=65536
+rules: {}

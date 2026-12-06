@@ -37,7 +37,7 @@ class KillTest(unittest.TestCase):
         self.project.mkdir()
         self.resources = self.tmp / "resources"
         self.resources.mkdir()
-        for name in ("docker-compose.yaml", "compose.env"):
+        for name in ("docker-compose.json",):
             (self.resources / name).write_text("", encoding="utf-8")
         self.record = self.tmp / "record"
         os.environ["RECORD"] = str(self.record)
@@ -75,8 +75,7 @@ class KillTest(unittest.TestCase):
             dev_env_name="dev", firewall_router_name="fr", network_gateway_name="ng",
             project_dir=str(self.project), resources_dir="" if reserved else str(self.resources),
             project_clone_dir="" if reserved else str(self.clone), setup_dir="",
-            compose_file="" if reserved else str(self.resources / "docker-compose.yaml"),
-            compose_env_file="" if reserved else str(self.resources / "compose.env"),
+            compose_file="" if reserved else str(self.resources / "docker-compose.json"),
             dev_env_ssh_port="2222", dev_env_ssh_user="me", created_at="2026-10-21T00:00:00",
             suc={} if reserved else self.suc(), pid=1,
         )

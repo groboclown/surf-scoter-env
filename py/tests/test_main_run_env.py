@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 import main_run
-from surf_scoter_lib import fileutil, persistent_store
+from surf_scoter_lib import compose, fileutil, persistent_store
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
 
@@ -26,7 +26,7 @@ def suc(
     clone_dir: str = "/state/projects/p/project-clone", volume: str = "scoter-p-store",
     vcs: dict[str, object] | None = None, locations: dict[str, str] | None = None,
 ) -> UserConfig:
-    """Enough of a universal configuration file for the `.env` file and the clone."""
+    """Enough of a universal configuration file for the run's values and the clone."""
     container: dict[str, object] = {"dev-container-path": "./env"}
     if project_clone is not None:
         container["mounts"] = {"project-clone": project_clone}
@@ -40,7 +40,6 @@ def suc(
                 "network-gateway-image": "local-surf-scoter/network-gateway-squid:latest",
                 "dev-env-image-prefix": "local-surf-scoter/",
                 "network-gateway-config-mount": "/user-space",
-                "pids-limit": "128", "mem-limit": "4g", "cpus": "2", "logging-max-size": "10m",
             }},
             "project-state": {
                 "paths": {"project-clone-dir": clone_dir},
@@ -68,79 +67,62 @@ elif args[0] == "bundle":
 """
 
 
-class EnvFileTest(unittest.TestCase):
-    """The compose `.env` file."""
+class RunValuesTest(unittest.TestCase):
+    """The run's values, for the compose file's `${run:NAME}`."""
 
-    def setUp(self) -> None:
-        directory = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, directory, True)
-        self.tmp = Path(directory)
-
-    def write(self, config: UserConfig, settings: str = "/state/setup") -> dict[str, str]:
-        file = self.tmp / "compose.env"
-        main_run._write_compose_env_file(
-            config=config, file=file, host="scoter-me-p",
+    def values(self, config: UserConfig, settings: str = "/state/setup") -> dict[str, str]:
+        return main_run.run_values(
+            config=config, host="scoter-me-p",
             clone_dir=Path("/state/projects/p/project-clone"), volume="scoter-p-store",
             settings_dir=Path(settings), gateway_config=Path("/state/resources/gateway-config"),
             gateway_ca_dir=Path("/state/resources/gateway-no-ca"),
             ca_cert=Path("/state/resources/ca/gateway-ca.pem"), secret_names=["GITHUB_TOKEN", "NPM_TOKEN"],
         )
-        values: dict[str, str] = {}
-        for line in file.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            self.assertTrue(value.startswith("'") and value.endswith("'"), line)
-            values[key] = value[1:-1]
-        return values
+
+    def render(self, config: UserConfig, settings: str = "/state/setup") -> object:
+        """A document using every run value, rendered."""
+        document = {name: f"${{run:{name}}}" for name in compose.RUN_NAMES}
+        return compose.render(document, self.values(config, settings))
 
     def test_values(self) -> None:
-        """Every value single-quoted; the mounts and the volume as the run chose them.
-
-        The host paths are as this system writes them: `\\state\\...` on Windows.
-        """
-        values = self.write(suc())
-        self.assertEqual(values["PROJECT_CLONE_HOST"], str(Path("/state/projects/p/project-clone")))
-        self.assertEqual(values["PROJECT_CLONE_CONTAINER"], "/project")
-        self.assertEqual(values["PERSISTENT_STORE_CONTAINER"], "/persistent-store")
-        self.assertEqual(values["PERSISTENT_STORE_VOLUME"], "scoter-p-store")
-        self.assertEqual(values["SETTINGS_CONTAINER"], "/setup")
-        self.assertEqual(values["FIREWALL_ROUTER"], "local-surf-scoter/firewall-router:latest")
-        self.assertNotIn("WORKSPACE_HOST", values)
-        self.assertEqual(values["GATEWAY_CA_HOST"], str(Path("/state/resources/gateway-no-ca")))
-        self.assertEqual(values["GATEWAY_CA_CERT_HOST"], str(Path("/state/resources/ca/gateway-ca.pem")))
-        self.assertEqual(values["SECRET_NAMES"], "GITHUB_TOKEN NPM_TOKEN")
+        """The mounts and the volume as the run chose them; the host paths as this system writes them."""
+        values = self.values(suc())
+        self.assertEqual(set(values), compose.RUN_NAMES)
+        self.assertEqual(values["project-clone-host"], str(Path("/state/projects/p/project-clone")))
+        self.assertEqual(values["project-clone-container"], "/project")
+        self.assertEqual(values["persistent-store-container"], "/persistent-store")
+        self.assertEqual(values["persistent-store-volume"], "scoter-p-store")
+        self.assertEqual(values["settings-container"], "/setup")
+        self.assertEqual(values["firewall-image"], "local-surf-scoter/firewall-router:latest")
+        self.assertEqual(values["dev-image"], "local-surf-scoter/scoter-me-p")
+        self.assertEqual(values["gateway-ca-host"], str(Path("/state/resources/gateway-no-ca")))
+        self.assertEqual(values["gateway-ca-cert-host"], str(Path("/state/resources/ca/gateway-ca.pem")))
+        self.assertEqual(values["secret-names"], "GITHUB_TOKEN NPM_TOKEN")
+        self.assertEqual((values["sshd-port-env"], values["sshd-port"]), ("SCOTER_SSHD_PORT", "22022"))
 
     def test_project_clone_override(self) -> None:
         """The project file's `container: mounts: project-clone` takes the container's place."""
-        self.assertEqual(self.write(suc(project_clone="/src/p"))["PROJECT_CLONE_CONTAINER"], "/src/p")
+        self.assertEqual(self.values(suc(project_clone="/src/p"))["project-clone-container"], "/src/p")
 
     def test_mount_points_refused(self) -> None:
         """A mount point that isn't a plain container path stops the run (DEV-2)."""
         for bad in ["/w\nWORKSPACE_HOST=/home/you", "/w:/x", "/w,ro", "rel", "/a/../b", "/w x", "/"]:
             with self.subTest(bad=bad), self.assertRaises(ConfigErr):
-                self.write(suc(mounts={**MOUNTS, "persistent-store": bad}))
+                self.values(suc(mounts={**MOUNTS, "persistent-store": bad}))
         with self.assertRaises(ConfigErr):
-            self.write(suc(project_clone="/x\ny"))
+            self.values(suc(project_clone="/x\ny"))
         with self.assertRaises(ConfigErr):
-            self.write(suc(mounts={"project-clone": "/p", "setup": "/s"}))
+            self.values(suc(mounts={"project-clone": "/p", "setup": "/s"}))
 
     def test_host_paths(self) -> None:
-        """A setup's host path may have spaces or `$`; never a newline or a quote."""
-        self.assertEqual(
-            self.write(suc(), settings="/Users/A B/$x")["SETTINGS_HOST"], str(Path("/Users/A B/$x"))
-        )
-        bad_paths = ["/a\nB=c", "/a'b", "/a\\'b", "/a\rb"]
-        if POSIX:
-            # On Windows, `Path` makes `\\` one separator: nothing's left to refuse.
-            bad_paths.append("/a\\\\b")
-        for bad in bad_paths:
+        """A setup's host path may have spaces, quotes or `$` (written `$$`); never a control character."""
+        rendered = self.render(suc(), settings="/Users/A B/'$x")
+        if not isinstance(rendered, dict):
+            self.fail(f"not a mapping: {rendered!r}")
+        self.assertEqual(rendered["settings-host"], str(Path("/Users/A B/'$$x")))
+        for bad in ["/a\nB=c", "/a\rb", "/a\x00b"]:
             with self.subTest(bad=bad), self.assertRaises(ConfigErr):
-                self.write(suc(), settings=bad)
-
-    def test_env_line(self) -> None:
-        self.assertEqual(main_run.env_line("A", "x y$z#"), "A='x y$z#'\n")
-        self.assertEqual(main_run.env_line("A", "C:\\Users\\x"), "A='C:\\Users\\x'\n")
-        with self.assertRaises(ConfigErr):
-            main_run.env_line("A", "x\x00")
+                self.render(suc(), settings=bad)
 
 
 class VolumeNameTest(unittest.TestCase):

@@ -1,0 +1,24 @@
+# The firewall router (containers/firewall-router): nftables rules that let
+# the gateway out on `dev-env: value-lists: network-gateway-ports`, and
+# nothing else.
+role: firewall
+frame: 1
+description: The nftables firewall router; lets only the gateway out
+setup:
+  dev-env:
+    paths:
+      firewall-router: ${scoter:distribution-dir}/containers/firewall-router
+    values:
+      firewall-router-image: ${dev-env-image-prefix}firewall-router
+service:
+  cap_add: [NET_ADMIN]
+  pids_limit: 16    # only 'sleep' runs
+  mem_limit: 32m
+  healthcheck:
+    test: ["CMD", "sh", "-c", "nft list table inet egress >/dev/null 2>&1"]
+    interval: 3s
+    timeout: 2s
+    retries: 15
+  restart: unless-stopped
+# Nothing changes per project.
+rules: {}

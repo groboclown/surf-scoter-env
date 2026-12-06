@@ -7,7 +7,7 @@ The setup's `network-gateway: runs: write-config` runs this.  It reads the
 egress rules from the universal configuration file (see
 `surf_scoter_lib.gateway`), works out what Envoy can enforce of them, writes
 Envoy's bootstrap configuration (JSON, which Envoy reads as it does YAML) to
-OUTPUT, which the docker-compose file mounts into the gateway, and prints a
+OUTPUT, which the compose file mounts into the gateway, and prints a
 JSON report of what it enforces and what it refuses.
 
 When it refuses any rule, it writes nothing and exits 1: a rule is never
@@ -109,7 +109,7 @@ MK_LEAF = "network-gateway-mk-leaf"
 # every instance shares the one VM ID, and so the secrets.
 SECRETS_FILTER = "/usr/local/lib/surf-scoter/secrets_filter.wasm"
 SECRETS_VM_ID = "surf-scoter-secrets"
-# The inject listener: a Unix socket, in the tmpfs the docker-compose file
+# The inject listener: a Unix socket, in the tmpfs the gateway variant
 # gives the gateway, that only the gateway's own user can open (0600).
 # `gateway_postrun_envoy.py` sends the secrets there with `envoy-inject`.
 INJECT_LISTENER = "inject"

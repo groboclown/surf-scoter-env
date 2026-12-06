@@ -18,6 +18,7 @@
 //! That allows building the configuration up in steps.
 
 pub mod command;
+pub mod compose;
 pub mod dev_env;
 pub mod egress;
 pub mod environment;

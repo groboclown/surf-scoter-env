@@ -7,7 +7,7 @@ The setup's `network-gateway: runs: write-config` runs this.  It reads the
 egress rules from the universal configuration file (see
 `surf_scoter_lib.gateway`), works out what seekrit-proxy can enforce of
 them, writes the proxy's configuration (TOML) to OUTPUT, which the
-docker-compose file mounts into the gateway, and prints a JSON report of
+compose file mounts into the gateway, and prints a JSON report of
 what it enforces and what it refuses.
 
 When it refuses any rule, it writes nothing and exits 1: a rule is never
@@ -35,7 +35,7 @@ EXIT_ERROR = 2
 
 SEEKRIT = "seekrit"
 
-# Inside the gateway container.  The docker-compose file mounts the
+# Inside the gateway container.  The compose file mounts the
 # interception CA here, and a private tmpfs at the socket's directory.
 LISTEN = "0.0.0.0:3128"
 CA_CERT = "/user-space/ca/gateway-ca.pem"

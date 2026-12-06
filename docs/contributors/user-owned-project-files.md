@@ -64,7 +64,7 @@ VER-3 (showing everything) and VER-10 (cleaning project text) carry over to the 
 
 ### DEV-1, DEV-2 and DEV-15
 
-**Risk** (Critical, High, Medium): [DEV-1](../security/dev-container-attack-vectors.md#dev-1-user-is-written-into-the-ssh-configuration) and [DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-env-file) values still reach host files, and [DEV-15](../security/dev-container-attack-vectors.md#dev-15-the-project-chooses-shared-image-tags) tags still name shared images.  A pulled value is the project's, whatever directory it sits in.
+**Risk** (Critical, High, Medium): [DEV-1](../security/dev-container-attack-vectors.md#dev-1-user-is-written-into-the-ssh-configuration) and [DEV-2](../security/dev-container-attack-vectors.md#dev-2-mount-points-are-written-into-the-compose-file) values still reach host files, and [DEV-15](../security/dev-container-attack-vectors.md#dev-15-the-project-chooses-shared-image-tags) tags still name shared images.  A pulled value is the project's, whatever directory it sits in.
 
 **Decided:** no change.  The generator keeps validating these values strictly, whatever their source.  Don't relax a host-file injection check because a file is "the developer's".
 

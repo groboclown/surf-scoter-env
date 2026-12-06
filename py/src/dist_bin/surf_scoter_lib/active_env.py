@@ -54,7 +54,6 @@ class EnvironmentDesc:
     project_clone_dir: str
     setup_dir: str
     compose_file: str
-    compose_env_file: str
     dev_env_ssh_port: str
     dev_env_ssh_user: str
     created_at: str
@@ -81,7 +80,6 @@ class EnvironmentDesc:
                 project_clone_dir=jdata.req_str(data, "project_clone_dir"),
                 setup_dir=jdata.req_str(data, "setup_dir"),
                 compose_file=jdata.req_str(data, "compose_file"),
-                compose_env_file=jdata.req_str(data, "compose_env_file"),
                 dev_env_ssh_port=jdata.req_str(data, "dev_env_ssh_port"),
                 dev_env_ssh_user=jdata.req_str(data, "dev_env_ssh_user"),
                 created_at=jdata.req_str(data, "created_at"),
@@ -103,7 +101,6 @@ class EnvironmentDesc:
             "project_clone_dir": self.project_clone_dir,
             "setup_dir": self.setup_dir,
             "compose_file": self.compose_file,
-            "compose_env_file": self.compose_env_file,
             "dev_env_ssh_port": self.dev_env_ssh_port,
             "dev_env_ssh_user": self.dev_env_ssh_user,
             "created_at": self.created_at,
@@ -159,7 +156,6 @@ class ActiveEnvironmentSet:
             project_clone_dir="",
             setup_dir="",
             compose_file="",
-            compose_env_file="",
             dev_env_ssh_port=port,
             dev_env_ssh_user=user,
             created_at=datetime.datetime.now().isoformat(),

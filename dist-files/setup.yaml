@@ -44,12 +44,13 @@ docker:
         # The Dockerfile named, so Podman can't build a `Containerfile` beside it
         # in its place, which the review's checks don't read (VER-1).
         build: ${exec} build -t {x:tag} -f {x:dockerfile} {x:dir}
-        compose-up: ${exec} compose --env-file {x:env-file} -f {x:compose-file} up -d
+        # The compose file is the one `scoter run` assembles (`dev-env`'s
+        # `role-variants`), with every value in place: no `.env` file.
+        compose-up: ${exec} compose -f {x:compose-file} up -d
         compose-service-stats: >
-            ${exec} compose --env-file {x:env-file}
-            -f {x:compose-file} stats {x:service}
+            ${exec} compose -f {x:compose-file} stats {x:service}
             --no-stream --format json
-        compose-down: ${exec} compose --env-file {x:env-file} -f {x:compose-file} down --volumes
+        compose-down: ${exec} compose -f {x:compose-file} down --volumes
         inspect-image: ${exec} image inspect {x:name} --format json
         inspect-container: ${exec} inspect --format json {x:name}
         image-logs: ${exec} logs {x:name}
@@ -325,53 +326,70 @@ file-vcs:
 dev-env:
     programs:
         openssl: openssl
-    # The network gateway is Squid (`containers/network-gateway-squid`).  The
-    # others are seekrit-proxy (`containers/network-gateway-seekrit`), which can
-    # also look inside TLS to check a request and fill in secrets, and Envoy
-    # (`containers/network-gateway-envoy`), which passes `tls` rules through
-    # and reads `https` rules, checking their methods and filling in their
-    # secrets (as values: it can't use a seekrit.dev token).  A
-    # gateway is chosen by these settings together: `paths: network-gateway`,
-    # `values: network-gateway-image`, `network-gateway-name` and
-    # `network-gateway-config-mount`, and `runs: network-gateway-write-config`.
-    paths:
-        firewall-router: ${scoter:distribution-dir}/containers/firewall-router
-        network-gateway: ${scoter:distribution-dir}/containers/network-gateway-squid
-        docker-compose: ${scoter:distribution-dir}/defaults/docker-compose.yaml
+    # The dev environment is three containers, assembled into a compose file
+    # by `scoter run` (`scoter compose show` shows it): the installation's
+    # frame (`${scoter:distribution-dir}/defaults/frame.yaml`), filled in with
+    # a variant for each role.
+    #   * firewall: the firewall router, which lets only the gateway out.
+    #   * gateway: the network gateway, the only way out of the dev container
+    #     (see docs/security/network.md).  It enforces the project's egress
+    #     rules, as far as it can, and refuses to start with a rule it can't
+    #     enforce.  `squid` (containers/network-gateway-squid) tunnels TLS;
+    #     `seekrit` (containers/network-gateway-seekrit) can also look inside
+    #     TLS to check a request and fill in secrets; `envoy`
+    #     (containers/network-gateway-envoy) passes `tls` rules through and
+    #     reads `https` rules, checking their methods and filling in their
+    #     secrets (as values: it can't use a seekrit.dev token).
+    #   * dev: the dev container's limits, and what features and your
+    #     per-project settings may change in it.
+    # A variant is `ROLE/NAME.yaml` in the first `compose-search` directory
+    # that has it, and carries its own settings: the gateway's image,
+    # configuration and programs (`network-gateway`, `network-gateway-*`) come
+    # from the gateway variant, and no setup file can set them too.
+    # `scoter compose list` lists them; `scoter compose copy ROLE/NAME` copies
+    # one into your own directory to change.
+    # SECURITY: a variant names the programs the gateway runs, and the
+    # containers' defences: changing one is reported by `scoter user-setup`.
+    role-variants:
+        firewall: default
+        gateway: squid
+        dev: default
+    path-lists:
+        # Where variants (`ROLE/NAME.yaml`) and features (`features/NAME.yaml`)
+        # are found, first match winning.  Never in a project.
+        compose-search:
+            - ${scoter:user-dir}/compose
+            - ${scoter:distribution-dir}/defaults
     values:
-        firewall-router-image: ${dev-env-image-prefix}firewall-router
-        network-gateway-image: ${dev-env-image-prefix}network-gateway-squid
         dev-env-image-prefix: local-surf-scoter/
 
-        # Limits for the docker-compose file.
-        mem-limit: 8g
-        cpus: 4
-        pids-limit: 4096
-        logging-max-size: 10m
+        # The container tool `docker: programs: exec` runs: `podman` or
+        # `docker`.  It picks the frame's `options: container-engine` content.
+        container-engine: podman
+
+        # What `scoter run` does when the compose file it assembles uses a
+        # risky permission (a host mount, a device, an environment variable
+        # programs load code from), or the frame no longer keeps the
+        # containers apart:
+        #   warn    log a warning, and run (not shown at the `error` log level)
+        #   prompt  ask whether to run; Enter, or no terminal, stops
+        #   stop    don't run
+        # `--policy-mode` overrides it for one run.  A finding at level 10.0 is
+        # always refused.
+        policy-mode: prompt
 
         # For auto-assigned sshd port, start at this number.
         start-sshd-port: 20160
 
-        # The network gateway: the only way out of the dev container (see
-        # docs/security/network.md).  It enforces the project's egress rules, as
-        # far as it can, and refuses to start with a rule it can't enforce.
-        # Its name: the checks on egress rules are for this gateway, and the
-        # setup's fingerprint changes with it, so a different one asks for a
-        # new pull.
-        # The gateway name is only used for logging purposes.
-        network-gateway-name: squid
-        # Where the gateway container reads the configuration
-        # `network-gateway-write-config` makes (the docker-compose file mounts it
-        # there, read-only).
-        network-gateway-config-mount: /user-space/egress-hosts.txt
-        # Whether the gateway looks inside TLS, and so is given the run's CA key.
-        # Squid doesn't: it gets an empty directory in its place.
-        network-gateway-reads-tls: 'no'
         # How long, in seconds, `network-gateway-post-start` waits for the
         # gateway's container to run and take commands after `compose up`: it
         # can take minutes, more so the first time, or on a slow machine.
         network-gateway-start-seconds: 300
     value-lists:
+        # The ids of the risks (`scoter compose check` names them) your runs
+        # accept everywhere, such as `devices` for a dev variant that always
+        # adds a GPU.  A finding at level 10.0 is refused all the same.
+        accepted-risks: []
         # The TCP ports the gateway's firewall lets out (containers/firewall-router/
         # egress.nft).  An egress rule on any other port is refused: the gateway
         # can't let out what the firewall drops.  Adding a port here doesn't open
@@ -445,73 +463,8 @@ dev-env:
             - keyUsage=critical,digitalSignature
             - -addext
             - extendedKeyUsage=serverAuth
-        # Given the universal configuration file (`{x:universal}`) and where to
-        # write (`{x:output}`), writes the gateway's configuration from the egress
-        # rules, and prints JSON saying what it enforces and what it refuses.  It
-        # exits with 1, writing nothing, when it refuses any rule.  The run's CA
-        # is `{x:ca-cert}` and `{x:ca-key}`, for a gateway that needs them.
-        network-gateway-write-config:
-            - ${python:script}
-            - ${scoter:distribution-bin-dir}/gateway_squid.py
-            - '{x:universal}'
-            - '{x:output}'
-        # `network-gateway-post-start`, when set, runs once the gateway has
-        # started, with the universal configuration file (`{x:universal}`) and
-        # the gateway's container (`{x:gateway-container}`): for a gateway that
-        # needs something after it starts, such as its secrets.  Squid needs
-        # nothing, so it isn't set.  When it fails, the environment stops.
-        # `scoter gateway-post-start` runs it again, after the gateway restarts.
-
-    # The seekrit gateway, in place of Squid: copy these into your setup to
-    # replace the settings above.
-    #
-    # paths:
-    #     network-gateway: ${scoter:distribution-dir}/containers/network-gateway-seekrit
-    # values:
-    #     network-gateway-image: ${dev-env-image-prefix}network-gateway-seekrit
-    #     network-gateway-name: seekrit
-    #     network-gateway-config-mount: /user-space/gateway/seekrit-proxy.toml
-    #     network-gateway-reads-tls: 'yes'
-    # runs:
-    #     network-gateway-write-config:
-    #         - ${python:script}
-    #         - ${scoter:distribution-bin-dir}/gateway_seekrit.py
-    #         - '{x:universal}'
-    #         - '{x:output}'
-    #     network-gateway-post-start:
-    #         - ${python:script}
-    #         - ${scoter:distribution-bin-dir}/gateway_postrun_seekrit.py
-    #         - '{x:universal}'
-    #         - '{x:gateway-container}'
-
-    # The Envoy gateway, in place of Squid: copy these into your setup to
-    # replace the settings above.  It passes `tls` rules through, and reads
-    # `https` rules for exact hosts, with a certificate for each from
-    # `network-gateway-mk-leaf`; it never holds the CA's key, so
-    # `network-gateway-reads-tls` stays 'no'.  It fills in the secrets those
-    # rules name, in request headers only; `network-gateway-post-start` gives
-    # it their values from your secret store's `[secrets]` (not a token).
-    #
-    # paths:
-    #     network-gateway: ${scoter:distribution-dir}/containers/network-gateway-envoy
-    # values:
-    #     network-gateway-image: ${dev-env-image-prefix}network-gateway-envoy
-    #     network-gateway-name: envoy
-    #     network-gateway-config-mount: /user-space/gateway/envoy.json
-    #     network-gateway-reads-tls: 'no'
-    # runs:
-    #     network-gateway-write-config:
-    #         - ${python:script}
-    #         - ${scoter:distribution-bin-dir}/gateway_envoy.py
-    #         - '{x:universal}'
-    #         - '{x:output}'
-    #         - '{x:ca-cert}'
-    #         - '{x:ca-key}'
-    #     network-gateway-post-start:
-    #         - ${python:script}
-    #         - ${scoter:distribution-bin-dir}/gateway_postrun_envoy.py
-    #         - '{x:universal}'
-    #         - '{x:gateway-container}'
+        # The gateway variant sets `network-gateway-write-config`, and
+        # `network-gateway-post-start` when its gateway needs it.
 
 
 # What the checks on a configuration look for (`scoter pull`, `scoter lock`,
@@ -985,22 +938,19 @@ verification:
             - scoter:paths:state-dir
             - project-state:paths:*
             - project-state:values:*
-            # The network: the gateway, its configuration, and the containers.
-            - dev-env:values:network-gateway-name
-            - dev-env:values:network-gateway-reads-tls
+            # The network: the containers (each role's variant, which carries
+            # the gateway's settings), where variants are found, and what a
+            # run allows.
+            - dev-env:role-variants:*
+            - dev-env:path-lists:compose-search
+            - dev-env:values:container-engine
+            - dev-env:values:policy-mode
+            - dev-env:value-lists:accepted-risks
             - dev-env:value-lists:network-gateway-ports
             - dev-env:value-lists:network-gateway-tls-ports
-            - dev-env:runs:network-gateway-write-config
             - dev-env:runs:network-gateway-mk-ca
             - dev-env:runs:network-gateway-mk-leaf
-            - dev-env:runs:network-gateway-post-start
             - docker:runs:exec-stdin
-            - dev-env:paths:docker-compose
-            - dev-env:paths:firewall-router
-            - dev-env:paths:network-gateway
-            - dev-env:values:mem-limit
-            - dev-env:values:cpus
-            - dev-env:values:pids-limit
             # How the tools reach the container.
             - ssh:runs:proxy-command
             - docker:runs:broker
