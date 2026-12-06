@@ -53,10 +53,14 @@ jobs:
           workspaces: |
             rust/host -> target
 
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Use the system Python
+        # Not actions/setup-python: its Python is under /opt/hostedtoolcache,
+        # which anyone can write to, so the setup's checks rightly refuse it
+        # as `python: programs: exec`.  The image's own is root's.
+        run: |
+          [ "$( command -v python3 )" = /usr/bin/python3 ] \
+            || { echo "::error::python3 is $( command -v python3 ), not /usr/bin/python3"; exit 1; }
+          python3 --version
 
       - name: make integration-tests-local
         run: make integration-tests-local
@@ -110,15 +114,20 @@ jobs:
           workspaces: |
             rust/host -> target
 
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Use the system Python
+        # Not actions/setup-python: its Python is under /opt/hostedtoolcache,
+        # which anyone can write to, so the setup's checks rightly refuse it
+        # as `python: programs: exec`.  The image's own is root's.
+        run: |
+          [ "$( command -v python3 )" = /usr/bin/python3 ] \
+            || { echo "::error::python3 is $( command -v python3 ), not /usr/bin/python3"; exit 1; }
+          python3 --version
 
       - name: Install podman-compose (Podman)
         # `podman compose` runs an external provider; this one needs no socket.
+        # pipx (in the image) keeps it in its own environment, on the PATH.
         if: env.IT_CONTAINER_TOOL == 'podman'
-        run: python -m pip install podman-compose
+        run: pipx install podman-compose
 
       - name: Show the container tool
         run: |

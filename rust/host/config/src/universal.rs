@@ -471,7 +471,6 @@ mod tests {
     use crate::config::system::Env;
     use crate::config::testing::TempDir;
     use crate::config::{ConfigErrors, LoadOptions, load_all_with_env};
-    #[cfg(unix)]
     use std::path::PathBuf;
 
     const DEV_ENV: &str = "user: ubuntu\nmounts:\n  project-clone: /workspace\n  persistent-store: /store\n  setup: /setup\nbroker-bin: /usr/local/bin/scoter-container\nsshd-port: 22022\nextra:\n  ratio: 0.5\n  1: one\n";
