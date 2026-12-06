@@ -143,6 +143,12 @@ options:
   # exec` runs.
   container-engine:
     podman:
+      # No pod: podman-compose puts a project's containers in one by default,
+      # sharing nothing, and Podman before 6 refuses `userns_mode` (below) in
+      # a pod ("--userns and --pod cannot be set together").  Docker's compose
+      # ignores `x-` keys.
+      x-podman:
+        in_pod: false
       services:
         dev:
           # Rootless Podman maps the host user to container root by default,

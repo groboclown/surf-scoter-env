@@ -113,12 +113,15 @@ class DistComposeTest(DistTest):
         """The default (Squid, Podman) is the compose file from before the variants."""
         rendered = compose.render(compose.assemble(self.config("squid", "podman")).document, VALUES)
         legacy = json.loads((FIXTURES / "legacy-squid-podman.json").read_text(encoding="utf-8"))
-        # The one intended difference: each gateway variant brings its own
-        # tmpfs, so Squid no longer gets the seekrit and Envoy gateways'.
+        # The intended differences: each gateway variant brings its own
+        # tmpfs, so Squid no longer gets the seekrit and Envoy gateways'; and
+        # podman-compose is told not to make a pod, which Podman before 6
+        # refuses with `userns_mode`.
         self.assertEqual(
             legacy["services"]["gateway"].pop("tmpfs"),
             ["/run/seekrit:mode=1777,size=65536", "/run/envoy:mode=1777,size=65536"],
         )
+        self.assertEqual(rendered.pop("x-podman"), {"in_pod": False})
         self.assertEqual(comparable(rendered), comparable(legacy))
 
     def test_features(self) -> None:

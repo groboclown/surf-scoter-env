@@ -158,5 +158,8 @@
       "external": true,
       "name": "vol"
     }
+  },
+  "x-podman": {
+    "in_pod": false
   }
 }
