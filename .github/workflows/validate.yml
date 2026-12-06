@@ -45,7 +45,7 @@ jobs:
         run: command -v make || choco install make -y --no-progress
 
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # dev-env-pin-check (part of `make lint`) compares against SCOTER_COMMIT.
           fetch-depth: 0
@@ -65,7 +65,7 @@ jobs:
             containers/network-gateway-envoy/secrets -> target
 
       - name: Install Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -85,7 +85,7 @@ jobs:
 
       - name: Upload Python test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-test-results-${{ matrix.os }}
           path: target/python-test-results.xml
@@ -112,7 +112,7 @@ jobs:
           df -h /
 
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -135,12 +135,12 @@ jobs:
           tool: cross
 
       - name: Install Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       - name: Install Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
@@ -163,14 +163,14 @@ jobs:
 
       - name: Upload SBOMs and scan results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sboms
           path: target/sboms/
           if-no-files-found: ignore
 
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: installer
           path: target/surf-scoter-*.tar.gz
