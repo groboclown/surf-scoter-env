@@ -194,7 +194,8 @@ class JobTable:
 def _signal(job: Job, name: str) -> None:
     """Send the signal `SIGname` to the job's process group (on Windows, end the process)."""
     sig = getattr(signal, "SIG" + name, None)
-    if not IS_POSIX or sig is None:  # pragma: no cover  # Windows has no process groups.
+    if not IS_POSIX or sig is None:
+        # Windows has no process groups, nor most signals.
         with contextlib.suppress(OSError):
             if name == "KILL":
                 job.proc.kill()

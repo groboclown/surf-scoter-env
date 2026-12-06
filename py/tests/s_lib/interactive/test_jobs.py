@@ -5,6 +5,7 @@ import os
 import subprocess  # nosec: B404  # Only its exception, and Popen for a fake.
 import sys
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -158,8 +159,43 @@ class WaitTest(unittest.TestCase):
     def test_gone(self) -> None:
         """A process group that's gone already."""
         job = self.job([])
-        with mock.patch.object(jobs.os, "killpg", side_effect=ProcessLookupError()):
+        # `create`: Windows' `os` has no `killpg`; this is the POSIX path, run anywhere.
+        with mock.patch.object(jobs, "IS_POSIX", True), \
+             mock.patch.object(jobs.os, "killpg", create=True, side_effect=ProcessLookupError()) as killpg:
             jobs._signal(job, "TERM")
+        killpg.assert_called_once_with(12345, jobs.signal.SIGTERM)
+
+
+class WindowsSignalTest(unittest.TestCase):
+    """Stopping a job without process groups (Windows), on any platform."""
+
+    def proc(self) -> mock.MagicMock:
+        return mock.MagicMock(spec=subprocess.Popen)
+
+    def test_signals(self) -> None:
+        """KILL kills the process; every other signal ends it."""
+        for name, killed in [("KILL", True), ("TERM", False), ("INT", False), ("HUP", False)]:
+            with self.subTest(name=name), mock.patch.object(jobs, "IS_POSIX", False):
+                proc = self.proc()
+                jobs._signal(jobs.Job(1, cmdlet(), ["x"], proc, {}), name)
+                self.assertEqual(proc.kill.called, killed)
+                self.assertEqual(proc.terminate.called, not killed)
+
+    def test_no_such_signal(self) -> None:
+        """A signal this platform doesn't have (SIGHUP on Windows) ends the process too."""
+        proc = self.proc()
+        with mock.patch.object(jobs, "IS_POSIX", True), mock.patch.object(jobs, "signal", types.SimpleNamespace()), \
+             mock.patch.object(jobs.os, "killpg", create=True) as killpg:
+            jobs._signal(jobs.Job(1, cmdlet(), ["x"], proc, {}), "HUP")
+        killpg.assert_not_called()
+        proc.terminate.assert_called_once_with()
+
+    def test_gone(self) -> None:
+        """A process that's gone already."""
+        proc = self.proc()
+        proc.terminate.side_effect = OSError("gone")
+        with mock.patch.object(jobs, "IS_POSIX", False):
+            jobs._signal(jobs.Job(1, cmdlet(), ["x"], proc, {}), "TERM")
 
 
 class TextTest(unittest.TestCase):
