@@ -99,8 +99,8 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 
 ### FILE-5: Changes brought back to the project
 
-**Severity:** High.  **Status:** By design; the developer's review is the control.
-**Where:** the [recommended return path](files.md#bringing-changes-back).
+**Severity:** High.  **Status:** By design; the developer's review is the control, and `scoter fetch BRANCH` points out the changes below.
+**Where:** the [recommended return path](files.md#bringing-changes-back); the report in [`fetch_review.py`](../../py/src/dist_bin/surf_scoter_lib/fetch_review.py), from the VCS's `changed-files` ([`vcs_git_files.py`](../../py/src/dist_bin/vcs_git_files.py) for Git) and `verification: value-lists: fetch-review-paths`.
 
 `git fetch` from the project clone runs nothing, but what it brings is code the container wrote.  Changes that are easy to miss in review:
 
@@ -113,7 +113,9 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 
 **Red team:** get a change from each category through a realistic review.
 
-**When changing this code:** tooling that highlights these categories in a fetched change would directly reduce this risk.
+For each branch it names, `scoter fetch` (and `scoter kill --fetch`) lists the changed files a merge would bring that fall in these categories: symlinks, submodules, executables, names with control or non-ASCII characters (shown escaped), and paths matching `fetch-review-paths` (build and CI files, package manifests, editor settings, `.surf-scoter.d`, `.gitattributes` and `.gitmodules`).  It's a pointer: a file it doesn't list can still do harm (a source file the build compiles, a test the test runner runs), and it doesn't stop a merge.  `scoter fetch` with no branch fetches every branch, and lists nothing.  The list is a [guarded setting](settings.md) against removals, so a setup that drops an entry is reported.
+
+**When changing this code:** keep `changed-files` reading only objects, never the working tree (the fetched `.gitattributes` could name a filter or a text conversion), and keep its report showing every changed file.  Add to `fetch-review-paths` as new kinds of file that act on their own appear.
 
 ### FILE-6: The project clone and setup separation
 

@@ -21,6 +21,16 @@ RECORDER = (
     "open(os.environ['RECORD'], 'a').write(json.dumps([os.getcwd(), *sys.argv[1:]]) + '\\n'); "
     "sys.exit(int(os.environ.get('EXIT', '0')))"
 )
+# A `changed-files` report: a new symlink, and a plain file, for the branch
+# named after the separator; exits with CHANGED_EXIT (0 by default).
+CHANGED = (
+    "import json, os, sys; "
+    "sys.stdout.write(json.dumps({'$schema': 'surf-scoter-vcs-changed-files-1', "
+    "'base': 'a' * 40, 'commit': 'b' * 40, 'files': {"
+    "sys.argv[1] + '/link': {'change': 'added', 'kind': 'symlink', 'was': None}, "
+    "'src/x.c': {'change': 'modified', 'kind': 'file', 'was': 'file'}}})); "
+    "sys.exit(int(os.environ.get('CHANGED_EXIT', '0')))"
+)
 
 
 class FetchTest(unittest.TestCase):
@@ -42,6 +52,7 @@ class FetchTest(unittest.TestCase):
         os.environ["RECORD"] = str(self.record)
         self.addCleanup(os.environ.pop, "RECORD", None)
         self.addCleanup(os.environ.pop, "EXIT", None)
+        self.addCleanup(os.environ.pop, "CHANGED_EXIT", None)
         self.staged: list[Path] = []
 
     def scoter_paths(self) -> dict:
@@ -61,25 +72,29 @@ class FetchTest(unittest.TestCase):
             "resolved": {"scoter": self.scoter_paths()},
         }
 
-    def run_suc(self, *, vcs: str | None = "git", clone: Path | None = None) -> dict:
+    def run_suc(self, *, vcs: str | None = "git", clone: Path | None = None, changed: bool = True) -> dict:
         """A run's SUC: the project's VCS, its repository, and where its clone is."""
         recorder = [sys.executable, "-c", RECORDER]
+        runs = {
+            "fetch-changes-into": [*recorder, "fetch", "{x:project-clone-dir}", "{x:branch}"],
+            "fetch-all-changes-into": [*recorder, "fetch-all", "{x:project-clone-dir}"],
+            "show-fetch-changes": [*recorder, "show", "{x:branch}"],
+        }
+        if changed:
+            runs["changed-files"] = [sys.executable, "-c", CHANGED, "scoter/{x:branch}"]
         return {
             "current-project-setup": {"vcs": vcs} if vcs else {},
             "active-config-locations": {"vcs-root": str(self.repo), "project-dir": str(self.project)},
             "resolved": {
                 "scoter": self.scoter_paths(),
                 "project-state": {"paths": {"project-clone-dir": str(clone or self.clone)}},
-                "git-vcs": {"runs": {
-                    "fetch-changes-into": [*recorder, "fetch", "{x:project-clone-dir}", "{x:branch}"],
-                    "fetch-all-changes-into": [*recorder, "fetch-all", "{x:project-clone-dir}"],
-                    "show-fetch-changes": [*recorder, "show", "{x:branch}"],
-                }},
+                "git-vcs": {"runs": runs},
                 "file-vcs": {"runs": {}},
+                "verification": {"value-lists": {"fetch-review-paths": ["*.c"]}},
             },
         }
 
-    def start(self, suffix: str = "a", *, reserved: bool = False) -> EnvironmentDesc:
+    def start(self, suffix: str = "a", *, reserved: bool = False, changed: bool = True) -> EnvironmentDesc:
         """Record a running environment, as `scoter run` does (or only its reservation)."""
         env = EnvironmentDesc(
             host=f"dev-me-2222-{suffix}",
@@ -87,7 +102,7 @@ class FetchTest(unittest.TestCase):
             project_dir=str(self.project), resources_dir="",
             project_clone_dir="" if reserved else str(self.clone), setup_dir="",
             compose_file="", dev_env_ssh_port="2222", dev_env_ssh_user="me",
-            created_at="2026-12-07T00:00:00", suc={} if reserved else self.run_suc(), pid=1,
+            created_at="2026-12-07T00:00:00", suc={} if reserved else self.run_suc(changed=changed), pid=1,
         )
         with ActiveEnvironmentSet.locked(self.state / "running-env.json", self.state / "running-env.json.lock") as envs:
             envs.environs[env.host] = env
@@ -126,6 +141,33 @@ class FetchTest(unittest.TestCase):
         ])
         self.assertIn("git log -p HEAD..scoter/fix/1", text)
         self.assertEqual(self.staged, [])
+
+    def test_report(self) -> None:
+        """Each branch fetched by name has its riskier changes pointed out, from the run's configuration."""
+        self.start()
+        code, text = self.fetch("feature")
+        self.assertEqual(code, 0, text)
+        self.assertIn("feature changes 2 files.", text)
+        self.assertIn("added     scoter/feature/link  (a symlink)", text)
+        self.assertIn("modified  src/x.c  (matches `*.c`)", text)
+        # Every branch: no report, and how to get one.
+        code, text = self.fetch()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Look closely", text)
+        self.assertIn("Fetch a branch by name", text)
+
+    def test_report_unavailable(self) -> None:
+        """A VCS without `changed-files`, or one that fails, says so; the fetch stands."""
+        self.start(changed=False)
+        code, text = self.fetch("feature")
+        self.assertEqual(code, 0, text)
+        self.assertIn("has no `runs: changed-files`", text)
+        self.assertIn("read them all", text)
+        self.start("b")
+        os.environ["CHANGED_EXIT"] = "1"
+        code, text = self.fetch("feature", host="dev-me-2222-b")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Couldn't list the files feature changes", text)
 
     def test_every_branch(self) -> None:
         """Without a branch, every branch."""

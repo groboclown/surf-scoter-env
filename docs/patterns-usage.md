@@ -22,6 +22,24 @@ run --policy-mode warn
 wait-env
 ```
 
+### Access a Service
+
+If the dev environment runs a service that listens on a port that you want to test:
+
+```
+listen 9090 3000
+```
+
+This will allow you to connect your browser (or other client) to local port 9090, which will forward to the dev environment's port 3000.
+
+### Use the Dev Environment As a Shell
+
+You can run `ssh` to log into the container and use its shell in your terminal.  The `scoter interactive` shell doesn't provide this functionality, you need to run this from a separate host shell (that's intentional).
+
+```shell
+ssh HOSTNAME
+```
+
 ### Push And Pull Commits
 
 In modern development, you have a version control system (VCS).  Surf Scoter expects the project that you run in your dev environment to be VCS backed, and provides helpful commands to use it *safely*.
@@ -39,10 +57,12 @@ If you forget which direction these mean, remember that your `scoter` commands, 
 **Get your yummy changes.** You did work in the dev environment, and now it's time to extract them into your host for upload.
 
 1. In the dev environment, commit the work as usual.  **For Git**, use `git commit`.
-2. On your host, you can run `fetch` from the interactive shell, or `scoter fetch`.  This will copy over the branches from the dev environment into `scoter/NAME` (e.g. from `main` into `scoter/main`).
+2. On your host, you can run `fetch NAME` from the interactive shell, or `scoter fetch NAME`.  This will copy over the branch named `NAME` from the dev environment into `scoter/NAME` (e.g. from `main` into `scoter/main`).
 
    **Security side note:** For Git, this doesn't create a `scoter` remote, as that leads to the potential for running dev environment files in your host through the dev environment hooks.  While the fetch could also copy over tags, that leads to a different security issue; Git gives tag names a priority, so if it brought over a tag named `main`, that would take priority over the host branch named `main`.
-3. You can review the commits you brought in from the dev environment with `fetch --show BRANCH_NAME`.
+
+   If you have a lot of branches to pull over, you can leave off the `NAME` argument, but then Surf Scoter won't highlight any files to take interest in.
+3. You can review the commits you brought in from the dev environment with `fetch --show NAME`.
 
    With git, you can also run `git diff HEAD...scoter/main`.
 4. When you're satisfied with the changes, you can run on your host `git merge scoter/main`.
@@ -59,9 +79,9 @@ fs-get /opt/tests.log /tmp/
 
 This copies the file `/opt/tests.log` out of the dev environment into `/tmp/tests.log` on your local computer.
 
-### Push a Locally Downloaded File
+### Access a Locally Downloaded File
 
-Because the dev environment has strict network restrictions, you may find yourself needing to download something as a one-off basis.  Rather than shutting everything down, adding in the host rule, starting it up, downloading it, then restarting with that host disabled, you can download it outside the dev environment and push it into the dev environment.
+Because the dev environment has strict network restrictions, you may find yourself needing to download something on a one-off basis.  Rather than shutting everything down, adding in the host rule, starting it up, downloading it, then restarting with that host disabled, you can download it from your host and push it into the dev environment.
 
 ```
 fs-put /home/me/Downloads/records.csv /tmp/
@@ -69,30 +89,12 @@ fs-put /home/me/Downloads/records.csv /tmp/
 
 This copies your `records.csv` file into `/tmp/records.csv` in the dev environment.
 
-### Access a Service
-
-If the dev environment runs a service, listening on a port that you want to test:
-
-```
-listen 9090 3000
-```
-
-This will allow you to connect your browser (or other client) to local port 9090, which will forward to the dev environment's port 3000.
-
 ### Stop the Dev Environment
 
 When you're finished with the dev environment, you can stop it:
 
 ```
 kill-env
-```
-
-### Use the Dev Environment As a Shell
-
-You can run `ssh` to log into the container and use its shell in your terminal.  The `scoter interactive` shell doesn't provide this functionality, you need to run this from a separate host shell (that's intentional).
-
-```shell
-ssh HOSTNAME
 ```
 
 

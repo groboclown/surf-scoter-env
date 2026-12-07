@@ -13,7 +13,9 @@ which would read the clone's configuration and run its hooks (FILE-1).
   as the container's user: Git in the container is on the container's side
   already.
 * The clone's commits come back by a fetch run in your repository
-  (`fetch_changes`), which only reads the clone's objects.
+  (`fetch_changes`), which only reads the clone's objects.  For a branch,
+  the VCS then lists what merging it would change (`runs: changed-files`),
+  and the files a review tends to miss are pointed out (`fetch_review`).
 """
 import os
 import re
@@ -21,7 +23,7 @@ import sys
 from pathlib import Path
 from subprocess import SubprocessError  # nosec B404  # We know the security implications
 
-from . import compose, defaults, fileutil, review
+from . import compose, defaults, fetch_review, fileutil, review, vcs_files
 from .err import ConfigErr, SurfScoterErr
 from .user_config import Capture, OnError, UserConfig
 
@@ -129,6 +131,7 @@ def refresh_bundle(config: UserConfig, vcs: str, setup_dir: Path) -> bool:
 FETCH_ONE_RUN = "fetch-changes-into"
 FETCH_ALL_RUN = "fetch-all-changes-into"
 SHOW_RUN = "show-fetch-changes"
+CHANGED_FILES_RUN = "changed-files"
 
 
 def fetch_changes(
@@ -176,6 +179,8 @@ def fetch_changes(
     if res.returncode != 0:
         print("Couldn't fetch the project clone's changes.", file=sys.stderr)
         return False
+    if branch is not None:
+        report_changes(config, section, Path(root), branch)
     # TODO the review instructions are Git's: read them from the VCS section
     #      (a `values:` entry of each `*-vcs` section in setup.yaml), so each
     #      VCS gives its own.
@@ -184,6 +189,28 @@ def fetch_changes(
         f"Fetched.  Review them before you merge them: `scoter fetch --show {shown}`, "
         f"or for Git, `git log -p HEAD..scoter/{shown}`."
     )
+    if branch is None:
+        print("Fetch a branch by name (`scoter fetch BRANCH`) to have its riskier changes pointed out.")
+    return True
+
+
+def report_changes(config: UserConfig, vcs: str, root: Path, branch: str) -> bool:
+    """Print what merging the fetched `branch` would change that needs a close look; whether it could.
+
+    Runs the VCS's `changed-files` in your repository (`root`).  A VCS
+    without it, or one that fails, is said so: the report is a pointer, so
+    the fetch stands either way (FILE-5).
+    """
+    if not config.has_run(vcs, CHANGED_FILES_RUN):
+        print(f"`{vcs}` has no `runs: {CHANGED_FILES_RUN}`, so the riskier changes can't be pointed out: read them all.")
+        return False
+    try:
+        changes = vcs_files.changed_files(config, vcs, root, branch)
+    except (OSError, SurfScoterErr) as err:
+        print(f"Couldn't list the files {branch} changes, so read them all: {err}", file=sys.stderr)
+        return False
+    for line in fetch_review.report(changes, fetch_review.review_paths(config), branch):
+        print(line)
     return True
 
 

@@ -427,6 +427,19 @@ git-vcs:
         fetch-all-changes-into: ${exec} fetch --no-tags --no-recurse-submodules {x:project-clone-dir} +refs/heads/*:refs/remotes/scoter/*
         # What a fetched branch would bring (`scoter fetch --show BRANCH`).
         show-fetch-changes: ${exec} log -p HEAD..refs/remotes/scoter/{x:branch} --
+        # The files merging a fetched branch would change, for the report of
+        # the ones to look at closely (`scoter fetch BRANCH`, FILE-5).  Run in
+        # your repository (`{x:root}`); the script reads only objects
+        # (`merge-base`, and a raw `diff-tree` without external diff programs
+        # or text conversion).
+        changed-files:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_git_files.py
+            - ${exec}
+            - changed-files
+            - '{x:root}'
+            - HEAD
+            - refs/remotes/scoter/{x:branch}
 
         # Requires the user to review the changes and does not commit them.
         # But it's potentially dangerous because it makes those files from
@@ -1034,6 +1047,94 @@ verification:
                 - drive.google.com
 
     value-lists:
+        # The paths `scoter fetch BRANCH` points out in what the branch would
+        # change, beside symlinks, submodules, executables and unusual names
+        # (FILE-5): files that act once they're in your working tree, or when
+        # you build, test or open the project.  A pattern without a `/` matches
+        # any part of a path (`Makefile`, `*.sh`); one with a `/` matches from
+        # the top (`.github/workflows`).  `*`, `?` and `[...]` work within a
+        # part, and case is ignored.  Add your project's own in your setup,
+        # with a copy plus your entries.
+        fetch-review-paths:
+            # The project's Surf Scoter files.
+            - .surf-scoter.d
+            # Version control.
+            - .gitattributes
+            - .gitmodules
+            - .hgrc
+            # Editor, shell and dev container settings.
+            - .vscode
+            - .idea
+            - .devcontainer
+            - .envrc
+            - .direnv
+            # CI.
+            - .github
+            - .gitlab-ci.yml
+            - .gitlab
+            - .circleci
+            - .travis.yml
+            - azure-pipelines.yml
+            - Jenkinsfile
+            - .pre-commit-config.yaml
+            # Builds and scripts.
+            - Makefile
+            - GNUmakefile
+            - "*.mk"
+            - CMakeLists.txt
+            - "*.cmake"
+            - justfile
+            - Taskfile.yml
+            - Rakefile
+            - "*.sh"
+            - "*.bash"
+            - "*.ps1"
+            - "*.bat"
+            - "*.cmd"
+            - Dockerfile
+            - Containerfile
+            - "*.dockerfile"
+            - docker-compose*.yml
+            - docker-compose*.yaml
+            - compose.yml
+            - compose.yaml
+            # Packages, their install hooks, and where they come from.
+            - package.json
+            - package-lock.json
+            - yarn.lock
+            - pnpm-lock.yaml
+            - .npmrc
+            - .yarnrc
+            - .yarnrc.yml
+            - setup.py
+            - setup.cfg
+            - pyproject.toml
+            - requirements*.txt
+            - poetry.lock
+            - uv.lock
+            - pip.conf
+            - conftest.py
+            - tox.ini
+            - noxfile.py
+            - Cargo.toml
+            - Cargo.lock
+            - build.rs
+            - .cargo
+            - go.mod
+            - go.sum
+            - Gemfile
+            - Gemfile.lock
+            - "*.gemspec"
+            - pom.xml
+            - build.gradle
+            - build.gradle.kts
+            - settings.gradle
+            - settings.gradle.kts
+            - gradle.properties
+            - gradlew
+            - gradlew.bat
+            - .mvn
+            - gradle
         # Domains a project's egress rule can't allow every subdomain of
         # (`*.github.io`, say): public suffixes and shared hosting, where anyone
         # can have a name.  A wildcard on a single label (`*.com`) is always
@@ -1119,6 +1220,9 @@ verification:
             - git-vcs:runs:list-files
             - git-vcs:runs:show-file
             - git-vcs:runs:file-status
+            # `scoter fetch BRANCH` lists the files a branch changes through
+            # this, to point out the riskier ones (FILE-5).
+            - git-vcs:runs:changed-files
             # The pull's reviewer shows the project's files; only you choose it (VER-26).
             - pull:runs:reviewer
             # Where an unlocked configuration runs from (VER-37), and the
@@ -1170,6 +1274,7 @@ verification:
         # only when it leaves out one of the default's entries.
         guarded-removals:
             - git-vcs:value-lists:drop-env
+            - verification:value-lists:fetch-review-paths
             - verification:value-lists:egress-refused-wildcards
             - verification:path-lists:public-suffix-lists
             - verification:value-lists:guarded

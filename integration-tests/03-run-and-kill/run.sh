@@ -221,12 +221,17 @@ start_run "${IT_SANDBOX}/run2.log"
 
 it_say "scoter fetch brings the container's commits back from the clone, without its tags or a remote"
 in_clone -c user.name=it -c user.email=it@example.invalid switch -q -c from-container
-in_clone -c user.name=it -c user.email=it@example.invalid commit -q --allow-empty -m "From the container"
+# A symlink out of the project, and a build file: the fetch points both out (FILE-5).
+"${tool}" exec "${host}" sh -c 'cd /project && ln -s /etc/passwd it-creds && printf "all:\n" > Makefile'
+in_clone add it-creds Makefile
+in_clone -c user.name=it -c user.email=it@example.invalid commit -q -m "From the container"
 in_clone tag main
 scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch.log" 2>&1 \
     || { cat "${IT_SANDBOX}/fetch.log" >&2; it_fail "scoter fetch failed"; }
 [ "$( host_git rev-parse scoter/from-container )" = "$( in_clone rev-parse from-container )" ] \
     || it_fail "the container's branch didn't come back"
+it_expect "${IT_SANDBOX}/fetch.log" "it-creds  (a symlink)"
+it_expect "${IT_SANDBOX}/fetch.log" "Makefile  (matches \`Makefile\`)"
 scoter fetch < /dev/null > "${IT_SANDBOX}/fetch-all.log" 2>&1 \
     || { cat "${IT_SANDBOX}/fetch-all.log" >&2; it_fail "scoter fetch of every branch failed"; }
 [ "$( host_git rev-parse scoter/main )" = "$( in_clone rev-parse refs/heads/main )" ] \
