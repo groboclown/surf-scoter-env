@@ -68,7 +68,10 @@ class PushTest(unittest.TestCase):
 
     def run_suc(self, *, vcs: str = "git", mount: str = "/project", container_fetch: bool = True) -> dict:
         recorder = [sys.executable, "-c", RECORDER]
-        git: dict = {"runs": {"refresh-bundle": [*recorder, "bundle", "{x:bundle}"]}}
+        git: dict = {
+            "runs": {"refresh-bundle": [*recorder, "bundle", "{x:bundle}"]},
+            "values": {"pushed-hint": "Git: merge origin/{x:branch}.", "bundled-hint": "Git: git fetch origin."},
+        }
         if container_fetch:
             git["value-lists"] = {"container-fetch": ["git", "fetch", "origin"]}
         return {
@@ -122,6 +125,9 @@ class PushTest(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o644)
         self.assertIn("Pushed.", text)
+        # The VCS's own instructions; a push names no branch.
+        self.assertIn("Git: merge origin/BRANCH.", text)
+        self.assertNotIn("git fetch origin.", text)
 
     def test_container_output_is_cleaned(self) -> None:
         """What the container prints can't drive your terminal."""
@@ -139,7 +145,7 @@ class PushTest(unittest.TestCase):
         code, text = self.push(bundle_only=True)
         self.assertEqual(code, 0, text)
         self.assertEqual([r[1] for r in self.ran()], ["bundle"])
-        self.assertIn("git fetch origin", text)
+        self.assertIn("Git: git fetch origin.", text)
 
     def test_no_container_fetch(self) -> None:
         """A VCS without a container fetch only bundles, and says so."""
@@ -148,6 +154,7 @@ class PushTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual([r[1] for r in self.ran()], ["bundle"])
         self.assertIn("no `value-lists: container-fetch`", text)
+        self.assertIn("Git: git fetch origin.", text)
 
     def test_failures(self) -> None:
         """A bundle that fails stops before the container; a container fetch that fails is an error."""
@@ -163,6 +170,17 @@ class PushTest(unittest.TestCase):
         code, text = self.push()
         self.assertEqual(code, 1)
         self.assertIn("Couldn't fetch in the container (exit 128)", text)
+        self.assertIn("Git: git fetch origin.", text)
+
+    def test_no_hint(self) -> None:
+        """A VCS without hints gives only the tools' own messages."""
+        suc = self.run_suc()
+        del suc["resolved"]["git-vcs"]["values"]
+        self.start(suc=suc)
+        code, text = self.push()
+        self.assertEqual(code, 0, text)
+        self.assertIn("merge or rebase them there.", text)
+        self.assertNotIn("Git:", text)
 
     def test_refused(self) -> None:
         """No push to an environment being built, a pinned VCS that differs, one that can't bundle, or a bad mount."""

@@ -497,6 +497,22 @@ git-vcs:
             - '{x:files}'
     values:
         ignore-file: .gitignore
+        # What the tools add to their messages for Git (`{x:branch}` is the
+        # branch): after `scoter fetch` and `scoter kill --fetch`, how to
+        # review and merge what came back; after `scoter push`, how to use
+        # your commits in the dev container; when `scoter push` only bundled
+        # them, how to fetch the bundle there.
+        fetched-hint: >-
+            For Git: `git log -p HEAD..scoter/{x:branch}` shows its commits, and
+            `git merge --no-commit --no-ff scoter/{x:branch}` merges it without
+            committing, for `git diff --cached` to show.
+        pushed-hint: >-
+            For Git, they're the clone's `origin/BRANCH` branches: in the dev
+            container, `git merge origin/main` (or `git rebase origin/main`), for
+            your branch.
+        bundled-hint: >-
+            For Git, run `git fetch origin` in the dev container's clone: its
+            `origin` is the bundle.
     value-lists:
         # `scoter push`: the command, run in the dev container's clone (with
         # `docker: runs: exec-as`), that fetches the bundle `refresh-bundle`

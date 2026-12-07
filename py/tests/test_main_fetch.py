@@ -88,7 +88,7 @@ class FetchTest(unittest.TestCase):
             "resolved": {
                 "scoter": self.scoter_paths(),
                 "project-state": {"paths": {"project-clone-dir": str(clone or self.clone)}},
-                "git-vcs": {"runs": runs},
+                "git-vcs": {"runs": runs, "values": {"fetched-hint": "  Git: `git log -p HEAD..scoter/{x:branch}`.\n"}},
                 "file-vcs": {"runs": {}},
                 "verification": {"value-lists": {"fetch-review-paths": ["*.c"]}},
             },
@@ -139,7 +139,9 @@ class FetchTest(unittest.TestCase):
             [str(self.repo), "fetch", str(self.clone), "feature"],
             [str(self.repo), "fetch", str(self.clone), "fix/1"],
         ])
-        self.assertIn("git log -p HEAD..scoter/fix/1", text)
+        self.assertIn("Fetched.  Review them before you merge them: `scoter fetch --show fix/1`.", text)
+        # The VCS's own instructions, for the branch.
+        self.assertIn("\nGit: `git log -p HEAD..scoter/fix/1`.\n", text)
         self.assertEqual(self.staged, [])
 
     def test_report(self) -> None:
@@ -155,6 +157,18 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertNotIn("Look closely", text)
         self.assertIn("Fetch a branch by name", text)
+        self.assertIn("Git: `git log -p HEAD..scoter/BRANCH`.", text)
+
+    def test_no_hint(self) -> None:
+        """A VCS without `fetched-hint` gives only the tools' own message."""
+        env = self.start()
+        del env.suc["resolved"]["git-vcs"]["values"]
+        with ActiveEnvironmentSet.locked(self.state / "running-env.json", self.state / "running-env.json.lock") as envs:
+            envs.environs[env.host] = env
+        code, text = self.fetch("feature")
+        self.assertEqual(code, 0, text)
+        self.assertIn("`scoter fetch --show feature`.", text)
+        self.assertNotIn("Git:", text)
 
     def test_report_unavailable(self) -> None:
         """A VCS without `changed-files`, or one that fails, says so; the fetch stands."""

@@ -121,6 +121,7 @@ The pull asks these what the project's files are at a commit, and whether the fi
 
 ### General
 
+* **Give instructions for your VCS** in `values: fetched-hint`, `pushed-hint` and `bundled-hint`, which the tools add to their messages after `scoter fetch`, `scoter push`, and a push that only bundled; `{x:branch}` is the branch.  Point people at reviewing before merging, and at merging without committing where the VCS can.
 * **Set `ignore-file`,** so that, if you keep the project state inside the project, the project's own VCS ignores those directories rather than committing or scanning them.  `scoter run` adds them to it only when they're inside the project.
 * **Treat `{x:...}` values as untrusted text.**  Pass them as single arguments in `runs` templates; never build shell command lines from them.
 * **Recheck the [file access attack vectors](files-attack-vectors.md)** against the new implementation, and add any new risk it brings as a vector there.

@@ -16,6 +16,7 @@ container.
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TextIO
 
 from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, vcs_clone
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
@@ -55,7 +56,8 @@ def run_push(config: UserConfig, *, host: str | None = None, vcs: str | None = N
         if not vcs_clone.refresh_bundle(recorded, section, setup_dir):
             return 1
         if bundle_only:
-            print("Bundled.  Fetch them in the dev container's clone from its `origin` (for Git, `git fetch origin`).")
+            print("Bundled.  Fetch them in the dev container's clone from the bundle yourself.")
+            _hint(recorded, section, vcs_clone.BUNDLED_HINT)
             return 0
         fetched = vcs_clone.fetch_in_container(
             recorded, section, container=env.dev_env_name, user=env.dev_env_ssh_user,
@@ -66,17 +68,24 @@ def run_push(config: UserConfig, *, host: str | None = None, vcs: str | None = N
     if fetched is None:
         print(
             f"Bundled.  `{section}` has no `value-lists: container-fetch`: fetch them in the dev "
-            "container's clone from its `origin` yourself."
+            "container's clone from the bundle yourself."
         )
+        _hint(recorded, section, vcs_clone.BUNDLED_HINT)
         return 0
     if not fetched:
-        print("Your branches are bundled; fetch them in the dev container's clone from its `origin`.", file=sys.stderr)
+        print("Your branches are bundled; fetch them in the dev container's clone from the bundle.", file=sys.stderr)
+        _hint(recorded, section, vcs_clone.BUNDLED_HINT, sys.stderr)
         return 1
-    print(
-        "Pushed.  The clone's remote-tracking branches have your commits (for Git, `origin/BRANCH`); "
-        "merge or rebase in the dev container.",
-    )
+    print("Pushed.  The dev container's clone has your commits, beside its own; merge or rebase them there.")
+    _hint(recorded, section, vcs_clone.PUSHED_HINT)
     return 0
+
+
+def _hint(config: UserConfig, vcs: str, key: str, out: TextIO | None = None) -> None:
+    """Print the VCS's instructions `key`, if it gives any, to `out` (standard output by default)."""
+    hint = vcs_clone.vcs_hint(config, vcs, key)
+    if hint:
+        print(hint, file=out)
 
 
 def main(argv: Sequence[str]) -> int:

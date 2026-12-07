@@ -133,6 +133,16 @@ FETCH_ALL_RUN = "fetch-all-changes-into"
 SHOW_RUN = "show-fetch-changes"
 CHANGED_FILES_RUN = "changed-files"
 
+# The VCS's own instructions, added to the tools' messages (`values:`):
+# after a fetch, how to review and merge what came back; after a push, how
+# to use your commits in the dev container; and when a push only bundled
+# them, how to fetch the bundle there.  `{x:branch}` is the branch (or
+# `BRANCH`).
+FETCHED_HINT = "fetched-hint"
+PUSHED_HINT = "pushed-hint"
+BUNDLED_HINT = "bundled-hint"
+HINT_BRANCH = "{x:branch}"
+
 
 def fetch_changes(
     config: UserConfig,
@@ -181,17 +191,25 @@ def fetch_changes(
         return False
     if branch is not None:
         report_changes(config, section, Path(root), branch)
-    # TODO the review instructions are Git's: read them from the VCS section
-    #      (a `values:` entry of each `*-vcs` section in setup.yaml), so each
-    #      VCS gives its own.
-    shown = branch or "BRANCH"
-    print(
-        f"Fetched.  Review them before you merge them: `scoter fetch --show {shown}`, "
-        f"or for Git, `git log -p HEAD..scoter/{shown}`."
-    )
+    print(f"Fetched.  Review them before you merge them: `scoter fetch --show {branch or 'BRANCH'}`.")
+    hint = vcs_hint(config, section, FETCHED_HINT, branch)
+    if hint:
+        print(hint)
     if branch is None:
         print("Fetch a branch by name (`scoter fetch BRANCH`) to have its riskier changes pointed out.")
     return True
+
+
+def vcs_hint(config: UserConfig, vcs: str, key: str, branch: str | None = None) -> str | None:
+    """The VCS's instructions `key` (`values:`), with `{x:branch}` filled in; None when it gives none.
+
+    `branch` must already be a plain branch name (`branch_name_problem`);
+    without one, it's `BRANCH`.
+    """
+    hint = config.optional_value(vcs, key)
+    if not hint or not hint.strip():
+        return None
+    return hint.strip().replace(HINT_BRANCH, branch or "BRANCH")
 
 
 def report_changes(config: UserConfig, vcs: str, root: Path, branch: str) -> bool:

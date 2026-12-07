@@ -82,6 +82,20 @@ host_git() {
     git -C "${IT_PROJECT}" -c user.name=it -c user.email=it@example.invalid "$@"
 }
 
+# origin_has_main: whether the clone's origin/main, in the container, is the
+# project's main, once the container's entrypoint has fetched the bundle.
+# `start_run` returns once the containers are running, which can be before
+# that fetch is done, so this waits for it, up to a minute.
+origin_has_main() {
+    tries=0
+    while [ "${tries}" -lt 12 ]; do
+        [ "$( in_clone rev-parse origin/main 2> /dev/null )" = "$( host_git rev-parse main )" ] && return 0
+        sleep 5
+        tries=$(( tries + 1 ))
+    done
+    return 1
+}
+
 it_say "user setup"
 scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
@@ -153,8 +167,7 @@ it_say "the clone's origin is the bundle, and the container fetched the project'
 [ -f "${setup}/project.bundle" ] || it_fail "there's no bundle in ${setup}"
 [ "$( git config --file "${clone}/.git/config" remote.origin.url )" = "/opt/surf-scoter-setup/project.bundle" ] \
     || it_fail "the clone's origin isn't the bundle"
-[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
-    || it_fail "the container's origin/main isn't the project's main"
+origin_has_main || it_fail "the container's origin/main isn't the project's main"
 
 it_say "the run crashes: its containers are left behind"
 kill -KILL -- "-${run_pid}" 2> /dev/null || kill -KILL "${run_pid}"
@@ -215,9 +228,8 @@ echo '* filter=trap' > "${clone}/.git/info/attributes"
 it_say "a new commit in the project, and a second run"
 host_git commit -q --allow-empty -m "After the first run"
 start_run "${IT_SANDBOX}/run2.log"
+origin_has_main || it_fail "the container didn't get the project's new commit from the bundle"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "something planted in the clone ran on the host"; }
-[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
-    || it_fail "the container didn't get the project's new commit from the bundle"
 
 it_say "scoter fetch brings the container's commits back from the clone, without its tags or a remote"
 in_clone -c user.name=it -c user.email=it@example.invalid switch -q -c from-container
@@ -232,6 +244,8 @@ scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch.log" 2>&1 \
     || it_fail "the container's branch didn't come back"
 it_expect "${IT_SANDBOX}/fetch.log" "it-creds  (a symlink)"
 it_expect "${IT_SANDBOX}/fetch.log" "Makefile  (matches \`Makefile\`)"
+# The setup's Git instructions (`git-vcs: values: fetched-hint`), for the branch.
+it_expect "${IT_SANDBOX}/fetch.log" "git merge --no-commit --no-ff scoter/from-container"
 scoter fetch < /dev/null > "${IT_SANDBOX}/fetch-all.log" 2>&1 \
     || { cat "${IT_SANDBOX}/fetch-all.log" >&2; it_fail "scoter fetch of every branch failed"; }
 [ "$( host_git rev-parse scoter/main )" = "$( in_clone rev-parse refs/heads/main )" ] \
@@ -247,6 +261,7 @@ host_git commit -q --allow-empty -m "While the second run is up"
 scoter push < /dev/null > "${IT_SANDBOX}/push.log" 2>&1 \
     || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "scoter push failed"; }
 it_expect "${IT_SANDBOX}/push.log" "Pushed."
+it_expect "${IT_SANDBOX}/push.log" "For Git, they're the clone's \`origin/BRANCH\` branches"
 [ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
     || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the container didn't get the pushed commit"; }
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "pushing ran something planted in the clone"; }
