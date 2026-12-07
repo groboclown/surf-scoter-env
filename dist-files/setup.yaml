@@ -354,15 +354,23 @@ git-vcs:
         # from it (the distribution's dev container does as it starts).
         refresh-bundle: ${exec} bundle create {x:bundle} --branches --tags
         set-clone-origin: ${exec} config --file {x:project-clone-dir}/.git/config remote.origin.url {x:origin}
-        # Bringing the container's commits back: run in your repository, it
-        # only reads the clone's objects (`git upload-pack` runs no hooks).
-        fetch-changes-into: ${exec} fetch --no-recurse-submodules {x:project-clone-dir} {x:branch}
-        show-fetch-changes: ${exec} log -p HEAD..FETCH_HEAD
+        # Bringing the container's commits back (`scoter fetch`): run in your
+        # repository, it only reads the clone's objects (`git upload-pack`
+        # runs no hooks).  Each branch comes back as `scoter/BRANCH`, a
+        # remote-tracking branch with no remote behind it, so `git pull
+        # scoter` and `git push scoter` have nothing to act on.
+        # `--no-tags`: Git reads a tag before a branch of the same name, so a
+        # tag the container made could stand in for one of your branches.
+        # `{x:branch}` is a plain branch name; `scoter` refuses any other.
+        fetch-changes-into: ${exec} fetch --no-tags --no-recurse-submodules {x:project-clone-dir} +refs/heads/{x:branch}:refs/remotes/scoter/{x:branch}
+        fetch-all-changes-into: ${exec} fetch --no-tags --no-recurse-submodules {x:project-clone-dir} +refs/heads/*:refs/remotes/scoter/*
+        # What a fetched branch would bring (`scoter fetch --show BRANCH`).
+        show-fetch-changes: ${exec} log -p HEAD..refs/remotes/scoter/{x:branch} --
 
         # Requires the user to review the changes and does not commit them.
         # But it's potentially dangerous because it makes those files from
         # the project clone active.
-        merge-changes: ${exec} merge {x:branch}
+        merge-changes: ${exec} merge --no-commit --no-ff refs/remotes/scoter/{x:branch}
 
         find-root:
             - ${python:script}
@@ -1033,6 +1041,7 @@ verification:
             - git-vcs:runs:refresh-bundle
             - git-vcs:runs:set-clone-origin
             - git-vcs:runs:fetch-changes-into
+            - git-vcs:runs:fetch-all-changes-into
             - git-vcs:runs:find-root
             - git-vcs:runs:current-branch
             # The pull reads committed files through these, and only reads

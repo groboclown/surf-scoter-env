@@ -52,7 +52,7 @@ What goes in it is up to the dev container.  The distribution's `dev-env` contai
 
 ## Bringing changes back
 
-Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone (`scoter kill --fetch BRANCH` does the same for one branch).  Name the clone's path on each fetch, rather than adding it as a remote:
+Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone.  `scoter fetch [BRANCH ...]` does it for you, from the running environment's clone or, with none running, the one `scoter kill` kept; `scoter kill --fetch BRANCH` does it for one branch as the environment stops.  By hand, name the clone's path on each fetch, rather than adding it as a remote:
 
 ```sh
 cd ~/src/my-project
@@ -95,13 +95,16 @@ A project's `vcs` value picks a `NAME-vcs` section of the [system configuration]
 * **Hand the clone data, and let the VCS in the container fetch it.**  `refresh-bundle` runs in your repository and writes `{x:bundle}`, which `scoter` renames into the setup directory; `set-clone-origin` runs once, on a fresh clone, from the setup directory, and may only edit the clone's configuration as a file (`git config --file`), pointing it at `{x:origin}`, the bundle's container path.  Both are optional: a VCS without them leaves the clone as it was made.
 * **Clone into `{x:project-clone-dir}` itself.**  It's the directory that's mounted; `scoter` has checked it isn't a symlink.  Don't build paths below it, which the container could redirect.
 
-### Showing and bringing back changes (`fetch-changes-into`, `show-fetch-changes`, `merge-changes`)
+### Showing and bringing back changes (`fetch-changes-into`, `fetch-all-changes-into`, `show-fetch-changes`, `merge-changes`)
+
+`scoter fetch` runs `fetch-changes-into` once for each branch named (`{x:branch}`, which `scoter` checks is a plain branch name: letters, digits, `.`, `_`, `-` and `/`), or `fetch-all-changes-into` for every branch, both with `{x:project-clone-dir}`; `--show` then runs `show-fetch-changes` for each branch.  All three run in your repository.
 
 * **Run from the project, and read the clone as data.**  The tool must not load the clone's configuration, hooks or extensions while reading from it.  Check this for each tool: Git's `upload-pack` is designed for it, but other systems may load a repository's settings whenever they open it.  Mercurial, for example, reads a repository's `.hg/hgrc`, which can enable hooks and extensions.
 * **Don't follow symlinks** out of the clone while showing or copying changes, and don't create symlinks in the project that point outside it.
 * **Refuse special files:** devices, sockets and named pipes.
 * **Carry only contents and the executable bit.**  Ownership, group, setuid and setgid bits, and other permissions from the clone mustn't reach the project.
 * **Never overwrite the project without review.**  Bring changes into a branch, or another place you can inspect, before they become active.
+* **Keep what comes back apart from your own names.**  Git's commands fetch into `refs/remotes/scoter/`, and leave the clone's tags behind (`--no-tags`): Git reads a tag before a branch of the same name.
 
 ### Reporting committed files (`list-files`, `show-file`, `file-status`)
 

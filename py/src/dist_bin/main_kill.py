@@ -74,6 +74,11 @@ def run_kill(
     config-cleanup` says; `scoter cleanup` keeps them, to ask about them all
     at once.
     """
+    # Checked first: a name the fetch would refuse mustn't stop the environment.
+    problem = vcs_clone.branch_name_problem(fetch_branch) if fetch_branch else None
+    if problem:
+        print(f"Can't fetch {fetch_branch!a}: {problem}.  Nothing was stopped.", file=sys.stderr)
+        return 1
     try:
         file = config.require_path("scoter", "running-envs")
         lock_file = config.require_path("scoter", "running-envs-lock")
@@ -213,7 +218,8 @@ def main(argv: Sequence[str]) -> int:
         action="store",
         dest="fetch_branch",
         help=(
-            "Fetch this branch from the project's clone into your project directory."
+            "Once it's stopped, fetch this branch from the project's clone into your repository, "
+            "as `scoter fetch BRANCH` does."
         ),
     )
     parser.add_argument(

@@ -112,27 +112,50 @@ def refresh_bundle(config: UserConfig, vcs: str, setup_dir: Path) -> bool:
     return True
 
 
-def fetch_changes(config: UserConfig, *, project_clone_dir: str, project_dir: str, branch: str) -> bool:
-    """Fetch the project clone's `branch` into the project; False, having said why, if it can't be.
+# The VCS commands that fetch from the clone: one branch, or every one.
+FETCH_ONE_RUN = "fetch-changes-into"
+FETCH_ALL_RUN = "fetch-all-changes-into"
+SHOW_RUN = "show-fetch-changes"
 
-    It runs the VCS's `fetch-changes-into` in your repository (`vcs-root`,
-    or else the project directory), which only reads the clone's objects.
+
+def fetch_changes(
+    config: UserConfig,
+    *,
+    project_clone_dir: str,
+    project_dir: str,
+    branch: str | None,
+    vcs: str | None = None,
+) -> bool:
+    """Fetch the project clone's `branch`, or every branch, into the project; False, having said why, if it can't be.
+
+    It runs the VCS's `fetch-changes-into` (`fetch-all-changes-into` for
+    every branch) in your repository (`vcs-root`, or else the project
+    directory), which only reads the clone's objects.  `vcs` is the VCS
+    section, when the caller has chosen it; otherwise the project's.
     """
+    if branch is not None:
+        problem = branch_name_problem(branch)
+        if problem:
+            print(f"Can't fetch {branch!a}: {problem}.", file=sys.stderr)
+            return False
     try:
-        section = config.get_vcs_section()
+        section = vcs or config.get_vcs_section()
     except SurfScoterErr as err:
         print(f"Can't fetch: {err}", file=sys.stderr)
         return False
     if section is None or not project_clone_dir or not project_dir:
         print("Can't fetch: the project has no version control system, or no clone.", file=sys.stderr)
         return False
+    run = FETCH_ALL_RUN if branch is None else FETCH_ONE_RUN
+    if not config.has_run(section, run):
+        print(f"Can't fetch: `{section}` has no `runs: {run}`, so it can't fetch from the clone.", file=sys.stderr)
+        return False
     root = config.active_location("vcs-root") or Path(project_dir)
-    print(f"Fetching {branch} from the project clone into {root}...")
+    print(f"Fetching {branch or 'every branch'} from the project clone into {root}...")
     try:
         res = config.run_command(
-            section, "fetch-changes-into", cwd=Path(root), on_error=OnError.RETURN,
-            capture=Capture.NONE,
-            template={"project-clone-dir": project_clone_dir, "branch": branch},
+            section, run, cwd=Path(root), on_error=OnError.RETURN, capture=Capture.NONE,
+            template={"project-clone-dir": project_clone_dir, "branch": branch or ""},
         )
     except (OSError, SubprocessError, SurfScoterErr) as err:
         print(f"Couldn't fetch: {err}", file=sys.stderr)
@@ -143,5 +166,30 @@ def fetch_changes(config: UserConfig, *, project_clone_dir: str, project_dir: st
     # TODO the review instructions are Git's: read them from the VCS section
     #      (a `values:` entry of each `*-vcs` section in setup.yaml), so each
     #      VCS gives its own.
-    print("Fetched.  Review them before you merge them (`show-fetch-changes`, for Git `git log -p HEAD..FETCH_HEAD`).")
+    shown = branch or "BRANCH"
+    print(
+        f"Fetched.  Review them before you merge them: `scoter fetch --show {shown}`, "
+        f"or for Git, `git log -p HEAD..scoter/{shown}`."
+    )
     return True
+
+
+def show_changes(config: UserConfig, *, project_dir: str, branch: str, vcs: str) -> bool:
+    """Show what the fetched `branch` would bring, with the VCS's `show-fetch-changes`; False if it couldn't."""
+    problem = branch_name_problem(branch)
+    if problem:
+        print(f"Can't show {branch!a}: {problem}.", file=sys.stderr)
+        return False
+    if not config.has_run(vcs, SHOW_RUN):
+        print(f"Can't show the changes: `{vcs}` has no `runs: {SHOW_RUN}`.", file=sys.stderr)
+        return False
+    root = config.active_location("vcs-root") or Path(project_dir)
+    try:
+        res = config.run_command(
+            vcs, SHOW_RUN, cwd=Path(root), on_error=OnError.RETURN, capture=Capture.NONE,
+            template={"branch": branch},
+        )
+    except (OSError, SubprocessError, SurfScoterErr) as err:
+        print(f"Couldn't show the changes: {err}", file=sys.stderr)
+        return False
+    return res.returncode == 0

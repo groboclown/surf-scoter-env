@@ -219,14 +219,22 @@ start_run "${IT_SANDBOX}/run2.log"
 [ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
     || it_fail "the container didn't get the project's new commit from the bundle"
 
-it_say "the container's commits come back by fetching from the clone"
+it_say "scoter fetch brings the container's commits back from the clone, without its tags or a remote"
 in_clone -c user.name=it -c user.email=it@example.invalid switch -q -c from-container
 in_clone -c user.name=it -c user.email=it@example.invalid commit -q --allow-empty -m "From the container"
 in_clone tag main
-host_git fetch -q --no-tags --no-recurse-submodules "${clone}" '+refs/heads/*:refs/remotes/scoter/*'
-[ -z "$( host_git tag -l main )" ] || it_fail "the clone's tag came back with its branches"
+scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch.log" >&2; it_fail "scoter fetch failed"; }
 [ "$( host_git rev-parse scoter/from-container )" = "$( in_clone rev-parse from-container )" ] \
     || it_fail "the container's branch didn't come back"
+scoter fetch < /dev/null > "${IT_SANDBOX}/fetch-all.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch-all.log" >&2; it_fail "scoter fetch of every branch failed"; }
+[ "$( host_git rev-parse scoter/main )" = "$( in_clone rev-parse refs/heads/main )" ] \
+    || it_fail "the container's main didn't come back as scoter/main"
+[ -z "$( host_git tag -l main )" ] || it_fail "the clone's tag came back with its branches"
+host_git config --get-regexp '^remote\.scoter\.' && it_fail "the fetch made a remote"
+scoter fetch 'main:main' < /dev/null > "${IT_SANDBOX}/fetch-bad.log" 2>&1 && it_fail "a refspec was taken as a branch"
+it_expect "${IT_SANDBOX}/fetch-bad.log" "a branch name can only have"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the clone ran something planted in it"; }
 
 it_say "stopping the second run"
@@ -237,5 +245,14 @@ wait "${run_pid}" 2> /dev/null || true
 scoter kill < /dev/null > "${IT_SANDBOX}/kill2.log" 2>&1 || { cat "${IT_SANDBOX}/kill2.log" >&2; it_fail "kill failed"; }
 it_expect "${IT_SANDBOX}/kill2.log" "Stopped ${host}."
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "stopping the run ran something planted in the clone"; }
+
+it_say "with no environment running, scoter fetch finds the kept clone through the configuration in use"
+expected="$( host_git rev-parse scoter/from-container )"
+host_git update-ref -d refs/remotes/scoter/from-container
+scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch-stopped.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch-stopped.log" >&2; it_fail "scoter fetch failed with no environment running"; }
+[ "$( host_git rev-parse scoter/from-container )" = "${expected}" ] \
+    || it_fail "the kept clone's branch didn't come back"
+[ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the kept clone ran something planted in it"; }
 
 it_pass

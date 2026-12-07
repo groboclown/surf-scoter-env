@@ -67,7 +67,8 @@ For strongest safety, treat the project clone as untrusted from the host side:
 
 - Use your IDE through its remote connection to the container, not by opening the project clone's folder on the host.
 - Bring changes back by fetching from the project clone into your own repository, then review them before merging or cherry-picking
-    - `scoter kill --fetch BRANCH` will bring in one branch.
+    - `scoter fetch [BRANCH ...]` brings back the branches named, or every branch, as `scoter/BRANCH`, from the running environment's clone, or the one kept after it stopped.  `scoter fetch --show BRANCH` shows what one would bring.
+    - `scoter kill --fetch BRANCH` brings in one branch as the environment stops.
     - If you want to do it manually, the Git way is to name the clone's path on each fetch:
       ```sh
       cd ~/src/my-project

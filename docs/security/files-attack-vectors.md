@@ -80,7 +80,7 @@ Both clones now use `--no-local`, which makes Git copy the objects through its n
 
 `merge-changes` copies the whole project clone over the project with `cp -R`, with no review step and no protection against symlinks.  A symlink planted in one session, followed by a directory of the same name in the next, can make the copy write outside the project.  `show-fetch-changes` uses `diff -R`, which follows symlinks to host files.  `local-clone` copies untracked and ignored files, including secrets, into the clone.
 
-The container's own files, in its persistent store, are a container volume, not part of the clone, so `merge-changes` doesn't copy them.  No `scoter` command calls `merge-changes` or `show-fetch-changes` yet (`scoter fetch` isn't implemented), so this needs the developer to run them.
+The container's own files, in its persistent store, are a container volume, not part of the clone, so `merge-changes` doesn't copy them.  No `scoter` command calls `merge-changes`, so this needs the developer to run it.  `scoter fetch --show BRANCH` runs `show-fetch-changes`, which for Git shows a fetched branch's commits as text (`git log -p`), in your repository.
 
 **Red team:** the two-step symlink-then-directory sequence against `merge-changes`; a symlink to a host secret, shown through `show-fetch-changes`.
 
