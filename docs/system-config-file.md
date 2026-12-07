@@ -148,6 +148,7 @@ The `scoter` section has the unique trait where the tool fills in the `paths` th
 * `kill-env` runs `scoter kill`.  It isn't named `kill`, which stops one of the session's jobs.
 * `fs-put` and `fs-get` copy a file into, or out of, the dev container (`docker: runs: put-file` and `pull-file`).  The `fs-` keeps them apart from the commands that move commits.
 * `netlog-bg` runs `scoter netlog` as a background job.
+* `push` and `fetch` run `scoter push` and `scoter fetch`, with the words typed; `git-put` and `git-fetch` run them with `--vcs git` first, so they refuse a project that doesn't use Git.  None adds a `--host`, so `fetch` still works from the clone a stopped environment left.
 
 A cmdlet runs one of two kinds of command:
 

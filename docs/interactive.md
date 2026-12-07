@@ -50,6 +50,11 @@ Everything else is a cmdlet from your setup.  The distribution's setup has these
 * `fs-put LOCAL_FILE CONTAINER_PATH`: copy a file from your computer into the dev container.
 * `fs-get CONTAINER_FILE LOCAL_PATH`: copy a file from the dev container to your computer.
 * `netlog-bg [OPTION ...]`: run `scoter netlog` as a background job.
+* `push [OPTION ...]`: run `scoter push`, to give the running dev environment your newer commits.
+* `fetch [BRANCH ...] [OPTION ...]`: run `scoter fetch`, to bring the dev environment's commits back for review, as `scoter/BRANCH`.
+* `git-put` and `git-fetch`: the same, with `--vcs git`, so they refuse a project that doesn't use Git.
+
+The commit commands are named from your computer's side, and none of them runs Git in the project clone on your computer: see [Push And Pull Commits](patterns-usage.md#push-and-pull-commits).
 
 ## Variables and Exit Codes
 

@@ -37,14 +37,17 @@ cd "${target}/bin"
 ln -s "${here}/py/src/dist_bin/"* .
 
 cd "${target}"
-ln -s "${here}/dist-files/defaults" .
-ln -s "${here}/dist-files/templates" .
 
-# The tooling prohibits user's "containers" from linking into the
-# project directory.  For self-hosted scoter, that means we need a
-# copy, not a link.  If you've built in this directory, then the
-# "target" directory takes up lots of space and this copy will take
+# The tooling never reads these from inside the project: the containers
+# (`scoter: dev-containers-search`), the compose variants and features
+# (`dev-env: compose-search`, from `defaults`), and the templates (`pull:
+# paths: templates-dir`).  A link resolves into this checkout, which is the
+# project when Surf Scoter runs on itself, so they're copies, not links.
+# Rerun this after changing them.  If you've built in this directory, then
+# the "target" directory takes up lots of space and this copy will take
 # time and resources.
+cp -R "${here}/dist-files/defaults" .
+cp -R "${here}/dist-files/templates" .
 cp -R "${here}/containers" .
 
 # These need a hard-link, not a symbolic link, because of how the

@@ -87,6 +87,14 @@ When you're finished with the dev environment, you can stop it:
 kill-env
 ```
 
+### Use the Dev Environment As a Shell
+
+You can run `ssh` to log into the container and use its shell in your terminal.  The `scoter interactive` shell doesn't provide this functionality, you need to run this from a separate host shell (that's intentional).
+
+```shell
+ssh HOSTNAME
+```
+
 
 ## Project Setup
 

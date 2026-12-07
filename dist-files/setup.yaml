@@ -145,6 +145,62 @@ netlog-bg-cmdlet:
             Usage: netlog [OPTION ...]
             Run `scoter netlog OPTION ...` in the background.
 
+# Moving commits between your repository and the dev environment's clone,
+# named from your computer's side: `push` gives the dev environment your
+# commits, `fetch` brings its commits back for review.  Neither runs Git in
+# the clone on this computer.  They take the words typed, as `scoter push`
+# and `scoter fetch` do; a `--host` isn't added, so `fetch` still works from
+# the clone a stopped environment left.
+push-cmdlet:
+    values:
+        sub-command: push
+        description: Give the running dev environment your newer commits (`scoter push`).
+        help: |
+            Usage: push [--host HOST] [--bundle-only]
+            Bundle your repository's branches and tags, and have the dev
+            container's clone fetch them, into its `origin/*` branches for
+            Git.  Its files don't change: merge or rebase in the dev
+            environment (`git merge origin/main`).  Never a `git push` into
+            the clone, which would run its hooks on your computer.
+
+fetch-cmdlet:
+    values:
+        sub-command: fetch
+        description: Bring the dev environment's commits back for review (`scoter fetch`).
+        help: |
+            Usage: fetch [BRANCH ...] [--host HOST] [--show]
+            Fetch the branches named, or every branch, from the dev
+            environment's clone into your repository: for Git, as
+            `scoter/BRANCH`, without its tags, and with no `scoter` remote.
+            Only committed work comes back.  `--show` shows what each branch
+            would bring; then merge it yourself (`git merge scoter/BRANCH`).
+
+# The same, for a project that uses Git: they refuse any other VCS.  (`put`,
+# not `push`, so `git push` into the clone never looks like the thing to do.)
+git-put-cmdlet:
+    runs:
+        args:
+            - --vcs
+            - git
+    values:
+        sub-command: push
+        description: Give the running dev environment your Git commits (`scoter push --vcs git`).
+        help: |
+            Usage: git-put [--host HOST] [--bundle-only]
+            As `push`, for a Git project only.
+
+git-fetch-cmdlet:
+    runs:
+        args:
+            - --vcs
+            - git
+    values:
+        sub-command: fetch
+        description: Bring the dev environment's Git commits back (`scoter fetch --vcs git`).
+        help: |
+            Usage: git-fetch [BRANCH ...] [--host HOST] [--show]
+            As `fetch`, for a Git project only.
+
 docker:
     programs:
         exec: docker

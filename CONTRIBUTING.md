@@ -74,7 +74,7 @@ alias scoter='~/.local/share/surf-scoter-linked/scoter '
 scoter help
 ```
 
-If the number of files in the [`py/src/dist_bin`](py/src/dist_bin/) directory changes, you'll need to rerun `linked-install.sh` to adjust the file links.
+If the number of files in the [`py/src/dist_bin`](py/src/dist_bin/) directory changes, you'll need to rerun `linked-install.sh` to adjust the file links.  The containers ([`containers`](containers/)), and the compose variants, features and templates ([`dist-files/defaults`](dist-files/defaults/) and [`dist-files/templates`](dist-files/templates/)), are copies, not links: the tools never read them from inside a project, and this checkout is the project when Surf Scoter runs on itself.  Rerun `linked-install.sh -f` after changing them.
 
 ### It's Risky
 
