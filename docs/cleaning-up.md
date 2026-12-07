@@ -69,7 +69,7 @@ scoter kill --host HOST       # Any environment, from anywhere.
 
 If more than one is running, or there's no project where you are, it lists the running ones for you to choose from.  `scoter cleanup` stops every environment whose run is gone, without your naming them.
 
-The project clone and the persistent store are kept, so your work isn't lost.  Before you clear the clone, you can bring your changes back into your project with `--fetch BRANCH`, which fetches the clone's branch into your repository for you to review.  `--clean-project-clone` (or `--clean-project`) removes the clone once the containers are stopped; only use it once you've fetched what you need.  `--clean-persistent-store` removes the persistent store.
+The project clone and the persistent store are kept, so your work isn't lost.  Before you clear the clone, you can bring your changes back into your project with `--fetch BRANCH`, which fetches the clone's branch into your repository as `scoter/BRANCH` for you to review, and lists the changed files that need a closer look.  Once it's stopped, `scoter fetch [BRANCH ...]` still fetches from the kept clone.  `--clean-project-clone` (or `--clean-project`) removes the clone once the containers are stopped; only use it once you've fetched what you need.  `--clean-persistent-store` removes the persistent store.
 
 ## The Project Clone
 

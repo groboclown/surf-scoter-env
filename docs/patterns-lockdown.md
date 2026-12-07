@@ -59,6 +59,8 @@ When the project's files change, the next run says so; `scoter pull-project-conf
 
 ## Don't run git or your IDE on the project clone from your host
 
+<!-- Editor note: this should be broken into two sections, one for the IDE and one for VCS. -->
+
 Part of running Surf Scoter clones your project into a directory of its own, the *project clone*, which the dev container works on.  This allows the dev container to make alterations to it without affecting your local copy.  The container's other files, such as its IDE server and caches, are kept in its *persistent store*: a container volume, not a directory on your host.
 
 While this helps keep a strong security setup, you need to bring those changes back into your local copy.  However, you need to take care here.  If an agent or malicious package modified the hooks in that directory, then running commands there could trigger them to run on your host computer.
@@ -67,8 +69,8 @@ For strongest safety, treat the project clone as untrusted from the host side:
 
 - Use your IDE through its remote connection to the container, not by opening the project clone's folder on the host.
 - Bring changes back by fetching from the project clone into your own repository, then review them before merging or cherry-picking
-    - `scoter fetch [BRANCH ...]` brings back the branches named, or every branch, as `scoter/BRANCH`, from the running environment's clone, or the one kept after it stopped.  `scoter fetch --show BRANCH` shows what one would bring.
-    - `scoter kill --fetch BRANCH` brings in one branch as the environment stops.
+    - `scoter fetch [BRANCH ...]` brings back the branches named, or every branch, as `scoter/BRANCH`, from the running environment's clone, or the one kept after it stopped.  For each branch named, it lists the changed files that need a closer look: symlinks, submodules, executables, odd names, and build, CI, package and editor files.  `scoter fetch --show BRANCH` shows what one would bring.  In `scoter interactive`, these are the `fetch` and `git-fetch` cmdlets.
+    - `scoter kill --fetch BRANCH` brings in one branch as the environment stops, the same way.
     - If you want to do it manually, the Git way is to name the clone's path on each fetch:
       ```sh
       cd ~/src/my-project
@@ -87,7 +89,7 @@ For strongest safety, treat the project clone as untrusted from the host side:
 
   Naming the path, with `--no-tags`, as above, gives you the same `scoter/BRANCH` refs to review, and leaves `git pull scoter` and `git push scoter` with nothing to act on.
 - Never `git push` into the clone: that runs its hooks on your computer.  `scoter run` gives the clone your newer commits as a bundle file, which the container fetches as it starts; `scoter push` does the same for a running environment, with Git in the container doing the fetch, into the clone's `origin/*` branches.
-- Review what you bring back as untrusted code, especially build scripts, before you build or run it on your host.
+- Review what you bring back as untrusted code, especially build scripts, before you build or run it on your host.  Start with the files `scoter fetch BRANCH` lists, but read the rest too: the list points out the files that act on their own, and any source file the build compiles can still do harm.  `git merge --no-commit --no-ff scoter/BRANCH` stops before committing, so `git diff --cached` shows the result before it's yours.
 - Never run programs from the project clone on your host.
 - If anything looks suspicious, start over from a fresh clone and an empty persistent store with `scoter run --clean-project-clone --clean-persistent-store`.
 - Keep secrets out of the repository and out of the dev container's build context.  Use `vcs: git`, so your untracked files stay behind.

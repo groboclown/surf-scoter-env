@@ -54,9 +54,9 @@ When the project clone already existed, `scoter run` refreshed it by running `gi
 
 **What replaced it.**  The host never runs Git in the clone.  Each run, `refresh-bundle` runs `git bundle create --branches --tags` in your repository (`vcs-root`), and writes `project.bundle` into the read-only setup directory.  After a fresh clone, `set-clone-origin` points its `origin` at the bundle's path in the container, editing only the new clone's configuration file with `git config --file`, before the container has ever seen it.  Git *in the container* fetches `origin`; the distribution's dev container does so as it starts, which updates the remote-tracking branches, as `git fetch --all` did.  The clone's hooks and configuration now only ever run inside the container.
 
-**Red team:** from the container, plant hooks, `core.hooksPath`, `core.fsmonitor` and smudge filters in the clone's `.git`, then run `scoter run`, with and without `--clean-project-clone`, and check that nothing runs on the host.  Look for any other command the tools run with the clone as its repository or working directory, in every VCS section.
+**Red team:** from the container, plant hooks, `core.hooksPath`, `core.fsmonitor` and smudge filters in the clone's `.git`, then run `scoter run` (with and without `--clean-project-clone`), `scoter push`, `scoter fetch` (with and without a branch, and with the environment stopped) and `scoter kill --fetch`, and check that nothing runs on the host.  Integration test `03-run-and-kill` does this.  Look for any other command the tools run with the clone as its repository or working directory, in every VCS section.
 
-**When changing this code:** never run a VCS command with the clone as its working directory or repository, including pushing into it.  Give the clone data (a bundle, a read-only mount) and let the VCS in the container fetch it.  Bring changes back only by reading the clone from your repository (`fetch-changes-into`).
+**When changing this code:** never run a VCS command with the clone as its working directory or repository, including pushing into it.  Give the clone data (a bundle, a read-only mount) and let the VCS in the container fetch it.  Bring changes back only by reading the clone from your repository (`fetch-changes-into`, `fetch-all-changes-into`), and inspect them there (`changed-files`, `show-fetch-changes`), never in the clone.
 
 ### FILE-2: Object files shared with the project repository
 
@@ -175,11 +175,13 @@ Now the clone is the mounted directory itself (`project-state: paths: project-cl
 ### FILE-11: `kill --fetch` fetches from the wrong directory
 
 **Severity:** Low.  **Status:** Closed.
-**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py), through `fetch_changes` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py).
+**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py) and [`main_fetch.py`](../../py/src/dist_bin/main_fetch.py), through `fetch_changes` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py).
 
 With the old `workspace-subdir`, the environment record kept the mounted directory, not the clone below it, so `scoter kill --fetch` fetched from the container's home directory, or whatever repository the container made there.  The record now keeps the clone's directory, which is the mounted directory itself, and that's what the fetch reads.
 
-**Red team:** check that `scoter kill --fetch` reads from the clone `scoter run` made.
+`scoter fetch` reads the same record, with the configuration the run used.  With no environment running, it reads `project-state: paths: project-clone-dir` from the configuration in use, staged into a temporary directory, and refuses a clone that's a symlink.
+
+**Red team:** check that `scoter kill --fetch` and `scoter fetch` read from the clone `scoter run` made, and, with no environment running, from the one the configuration in use names, not one a project setting could redirect.
 
 
 ## Sensitive code

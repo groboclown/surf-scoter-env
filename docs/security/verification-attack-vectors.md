@@ -191,7 +191,7 @@ The generator used to parse the live files while the snapshot read their bytes l
 ### VER-15: The push writes into the project tree
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py).
+**Where:** [`pull/write_project_config.py`](../../py/src/dist_bin/surf_scoter_lib/pull/write_project_config.py).
 
 A directory under `.surf-scoter.d` may be a symlink an earlier fetch from the clone brought in, so a push that follows it writes outside the project ([FILE-10](files-attack-vectors.md#file-10-the-clones-path-through-container-symlinks)'s pattern on your own repository).  `scoter write-project-config` reads the project's files with the snapshot rules (a link or special file stops it), shows the change as a patch, and, once approved, writes relative to a directory descriptor with `O_NOFOLLOW` on each part of the path, replacing only regular files, each only if it still has the hash the patch showed.  It never deletes, and it pushes only a locked configuration.  `--yes` skips the patch, not the checks.  It refuses a project directory that is, or goes through, a symlink, or lies in the tools' own places.  Windows, without directory descriptors, is refused.
 
@@ -202,7 +202,7 @@ A directory under `.surf-scoter.d` may be a symlink an earlier fetch from the cl
 ### VER-16: The push leaks host details
 
 **Severity:** Medium.  **Status:** Mitigated.
-**Where:** [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py); [`host_file.py`](../../py/src/dist_bin/surf_scoter_lib/host_file.py).
+**Where:** [`pull/write_project_config.py`](../../py/src/dist_bin/surf_scoter_lib/pull/write_project_config.py); [`host_file.py`](../../py/src/dist_bin/surf_scoter_lib/host_file.py).
 
 A configuration's resolved values (absolute program paths) live only in its host file, which push never writes, so the project file stays portable.  As a backstop, the patch marks lines naming your home directory or host name, and files the `project-files` checks flag, and the warnings print even with `--yes`.  Neither can tell an internal mirror in an egress rule from one the project means to share; that's what the patch's review is for.
 
@@ -342,7 +342,7 @@ Inside a project clone or a state directory, the container could write its own s
 ### VER-39: The first push creates the project's `.surf-scoter.d`
 
 **Severity:** Medium.  **Status:** Mitigated.
-**Where:** `_first_push` in [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py).
+**Where:** `_first_push` in [`pull/write_project_config.py`](../../py/src/dist_bin/surf_scoter_lib/pull/write_project_config.py).
 
 Only when nothing at all is there (`lstat`): the files are written into a new directory beside it, and renamed into place after checking, just before, that nothing appeared.
 

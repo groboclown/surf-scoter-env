@@ -5,7 +5,7 @@ Some best practices to consider while you code and doc.
 
 ## Text Guidance
 
-- Prefer U.S. English spelling (e.g. "color" not "colour", "normalize" not "normalise").
+- Prefer U.S. English spelling (e.g. "color" not "colour", "normalize" not "normalise", "behavior" not "behaviour").
 - Prefer active voice.  This includes documentation, comments, and user messages.
 - Use the Oxford Comma.
 - Avoid emoji, non-ASCII characters (fancy quotes or dashes), or fancy characters used as part of art.  Only use extended characters for testing localization compatibility or text encoding or security tests or edge cases in tests, and, in those cases, prefer unicode escape sequences over the UTF-8 character.
@@ -28,7 +28,7 @@ Some best practices to consider while you code and doc.
 
 - Reduce code indentation. Avoid Arrow Anti-Pattern. Leverage early return and continue.
 - Let the reader of the code breathe. Add empty lines between logical blocks of code.
-- Add a small, to the point, comment to explain *what* the block does and *why*. Use examples when possible. Propose ASCII drawings to explain complete systems.
+- Add a small, to the point, comment to explain *what* the block does and *why*. Use examples when possible. Use ASCII drawings to explain complete systems.
 - Program to levels of abstraction. Lower-level mechanics (e.g., raw hardware I/O, sector parsing, direct socket streams) must be encapsulated in a dedicated driver/abstraction layer. Expose clean, high-level APIs to the rest of the application so calling code works with domain concepts, not raw implementation details.
 - Generally attempt to maintain a DRY (don't repeat yourself) approach.  However, this applies only to shared functionality which also share a same purpose - there exist functionality with a similar shape, but an overzealous attempt at unifying the functionality can cause later bugs when the requirements around the functionality change in one part, but the invoking code does not share the same requirements.
 

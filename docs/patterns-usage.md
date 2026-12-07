@@ -61,11 +61,13 @@ If you forget which direction these mean, remember that your `scoter` commands, 
 
    **Security side note:** For Git, this doesn't create a `scoter` remote, as that leads to the potential for running dev environment files in your host through the dev environment hooks.  While the fetch could also copy over tags, that leads to a different security issue; Git gives tag names a priority, so if it brought over a tag named `main`, that would take priority over the host branch named `main`.
 
+   For each branch you name, the fetch lists the changed files that deserve a closer look before you merge: symlinks, submodules, executables, files with odd names, and build, CI, package and editor files (`.surf-scoter.d` included).
+
    If you have a lot of branches to pull over, you can leave off the `NAME` argument, but then Surf Scoter won't highlight any files to take interest in.
 3. You can review the commits you brought in from the dev environment with `fetch --show NAME`.
 
    With git, you can also run `git diff HEAD...scoter/main`.
-4. When you're satisfied with the changes, you can run on your host `git merge scoter/main`.
+4. When you're satisfied with the changes, you can run on your host `git merge scoter/main`.  To look over the result before it's committed, use `git merge --no-commit --no-ff scoter/main`, then `git diff --cached`.
 
 For Git, there's a bit of oddness you may have noticed.  Your usual `git pull` then `git push` operations in the dev environment are different.  You need your `git pull`, but you skip out the `git push` and instead use `scoter fetch` from the host.  Running `git push` in the dev environment causes an error.
 

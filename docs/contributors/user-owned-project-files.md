@@ -101,7 +101,7 @@ The merge (VER-12), the pull writing files (VER-13), the pull's source (VER-14),
 
 When the project has no `.surf-scoter.d` yet, as after [starting from a template](#starting-from-a-template), the push creates it; see [VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd).
 
-**In the code:** [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py) and [`main_push.py`](../../py/src/dist_bin/main_push.py).  Windows, which has no directory descriptors, is refused.
+**In the code:** [`pull/write_project_config.py`](../../py/src/dist_bin/surf_scoter_lib/pull/write_project_config.py) and [`main_write_project_config.py`](../../py/src/dist_bin/main_write_project_config.py).  Windows, which has no directory descriptors, is refused.
 
 ### VER-16: the push leaks host details
 
@@ -251,12 +251,12 @@ The reviewer could be the orchestrating command instead.  Keeping orchestration 
 
 **How the commands call each other.**  `scoter.py` builds the system universal configuration file (the SUC) for a sub-command, saves it to a private temporary file, and runs `main_NAME.py` with it through the setup's `python: runs: sub-command`.  The porcelains (`pull-project-config`, `lock`, `review`) then have to run the phases, and the reviewer has to call `analyze` and `changed` back.  Two ways to do that:
 
-* **A. Sub-sub-commands.**  The phases are `scoter pull-project-config seed`, `analyze`, `changed` and `approve`, all in `main_pull.py`, with a fixed command line that no setting can change.  A new library function lets one sub-command run another the way `scoter.py` does: the same interpreter command, the SUC passed through to a fresh private temporary file and removed afterwards, the same exit codes.  It hands on the SUC the parent was given rather than building a new one, so a porcelain and its phases always agree on where the state directory and the store are.
+* **A. Sub-sub-commands.**  The phases are `scoter pull-project-config seed`, `analyze`, `changed` and `approve`, all in `main_pull_project_config.py`, with a fixed command line that no setting can change.  A new library function lets one sub-command run another the way `scoter.py` does: the same interpreter command, the SUC passed through to a fresh private temporary file and removed afterwards, the same exit codes.  It hands on the SUC the parent was given rather than building a new one, so a porcelain and its phases always agree on where the state directory and the store are.
 * **B. Setup commands.**  Each phase is a `pull: runs:` command in the setup, like the reviewer, which the porcelain runs with the SUC.  It's simpler to wire, and anyone could swap a phase.
 
 **Decided:** A.  The phases are where the boundary is enforced: seeding's defensive reads, the binding of approval to an analysis, and the refusal checks.  Under B a setup could replace any of them, guarded or not, and the "a replaced reviewer can't skip a phase" argument above would no longer hold.  Only the reviewer, which decides *whether* to approve and never *what*, is a setup command.  `pull`, `lock` and `review` are in the found scope, with every phase of a command in the same one.
 
-**In the code:** [`main_pull.py`](../../py/src/dist_bin/main_pull.py) is the porcelain and the four phases (`seed [--from project|unlocked|locked] [--ref REF | --working-tree]`, `analyze`, `changed`, `approve [--name NAME]`), each printing JSON.  [`subcommand.py`](../../py/src/dist_bin/surf_scoter_lib/subcommand.py) runs one sub-command from another, handing on the parent's SUC through a private temporary file; the porcelains ([`pull/porcelain.py`](../../py/src/dist_bin/surf_scoter_lib/pull/porcelain.py), and `lock` and `review` in [`pull/lifecycle.py`](../../py/src/dist_bin/surf_scoter_lib/pull/lifecycle.py)) run the phases with it.  `scoter pull-project-config` refuses up front while the configuration is unlocked.
+**In the code:** [`main_pull_project_config.py`](../../py/src/dist_bin/main_pull_project_config.py) is the porcelain and the four phases (`seed [--from project|unlocked|locked] [--ref REF | --working-tree]`, `analyze`, `changed`, `approve [--name NAME]`), each printing JSON.  [`subcommand.py`](../../py/src/dist_bin/surf_scoter_lib/subcommand.py) runs one sub-command from another, handing on the parent's SUC through a private temporary file; the porcelains ([`pull/porcelain.py`](../../py/src/dist_bin/surf_scoter_lib/pull/porcelain.py), and `lock` and `review` in [`pull/lifecycle.py`](../../py/src/dist_bin/surf_scoter_lib/pull/lifecycle.py)) run the phases with it.  `scoter pull-project-config` refuses up front while the configuration is unlocked.
 
 ### Seeding
 
@@ -301,7 +301,7 @@ The analysis turns the report into recommendations: with `--working-tree`, commi
 **No report of where a change came from.**  The report says only whether a file is committed, not who wrote it.  A hint such as "this change was fetched from the project clone" would make an agent's edit to its own `.surf-scoter.d` stand out ([FILE-5](../security/files-attack-vectors.md#file-5-changes-brought-back-to-the-project)), but nothing depends on it: the review shows every change since the base in full, and treats it as the project's, whoever wrote it.  Asking each VCS for its history adds a handler action per VCS for a best-effort signal, so the report leaves it out.  Two ways to get the signal back later, neither through the VCS report:
 
 * compare file contents at the boundary: record the `.surf-scoter.d` hashes a run gives the clone, snapshot the clone's at `scoter kill --fetch` (defensively, never running a VCS in it), and flag a seeded file whose content matches one the container changed;
-* flag it at fetch time, when `scoter fetch` is designed: report whether the fetched change touches `.surf-scoter.d`, as FILE-5 already suggests.
+* ~~flag it at fetch time, when `scoter fetch` is designed: report whether the fetched change touches `.surf-scoter.d`, as FILE-5 already suggests.~~  Done: `scoter fetch BRANCH` lists a fetched branch's changes under `.surf-scoter.d` (it's in `verification: value-lists: fetch-review-paths`), with the other files that need a closer look ([FILE-5](../security/files-attack-vectors.md#file-5-changes-brought-back-to-the-project)).  It's through the VCS's `changed-files` action, run on your repository, which reads the fetched commits: still not where the change came from.
 
 **In the code:** three actions, not two: `list-files` resolves the ref once and lists the files under a directory at that commit, with each one's kind, id and size; `show-file` takes that commit id, never a ref, so every file comes from one commit; `file-status` is as above.  [`vcs_files.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_files.py) runs them, with a size limit, a timer, a schema check and the name and path checks; [`vcs_git_files.py`](../../py/src/dist_bin/vcs_git_files.py) is Git's handler.  It never reports `ignored`, which would need the working tree's ignore files.
 
@@ -775,8 +775,8 @@ VER-3, VER-10, VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 are dealt with 
 | ID | Risk | Severity | Decision | Other options | Where |
 | --- | --- | --- | --- | --- | --- |
 | VER-7 | Templates from a distribution in the project | Low | Refuse that template directory | Rely on the pull's review | `pull/lifecycle.py` |
-| VER-15 | The push writes into the project tree | High | Approve a patch (or `--yes`), then write with `openat`, checking each file's hash | A patch only; sibling and rename | `pull/push.py` |
-| VER-16 | The push leaks host details | Medium | Portable files only; scan as a backstop | `push-exclude` | `pull/push.py` |
+| VER-15 | The push writes into the project tree | High | Approve a patch (or `--yes`), then write with `openat`, checking each file's hash | A patch only; sibling and rename | `pull/write_project_config.py` |
+| VER-16 | The push leaks host details | Medium | Portable files only; scan as a backstop | `push-exclude` | `pull/write_project_config.py` |
 | VER-20 | Trust doesn't expire | Low | Expiry, warning and notice timers, chosen by the setup; the notice only by default | A single reminder or refusal; no expiry | `run_config.py`, `setup.yaml` |
 | VER-21 | Pulls that never happen | Low | One line on each run | Louder on removals | `run_config.py` |
 | VER-22 | Checks on every run stop a run | Low | Refuse, with how to override | Warn until the next pull | `run_config.py` |
@@ -796,7 +796,7 @@ VER-3, VER-10, VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 are dealt with 
 | VER-36 | A stale unlocked copy | Medium | `unlock` refuses a non-empty directory; runs warn | Refuse only | `pull/lifecycle.py`, `run_config.py` |
 | VER-37 | The unlocked directory setting | High | Refused in container-writable places and repositories | Guarded inside a repository | `pull/unlocked.py`, `setup.yaml` |
 | VER-38 | Removing the unlocked copy | Medium | Remove after storing, without following links; `--keep DIR` renames; a failure doesn't fail the lock | Always back up; leave it | `pull/lifecycle.py` |
-| VER-39 | The first push creates the project's `.surf-scoter.d` | Medium | Create only when nothing's there; build beside it and rename | Write with `openat`; a patch | `pull/push.py` |
+| VER-39 | The first push creates the project's `.surf-scoter.d` | Medium | Create only when nothing's there; build beside it and rename | Write with `openat`; a patch | `pull/write_project_config.py` |
 | VER-40 | Removing a configuration in use | Medium | Remove only when no running environment uses it | Refuse while running; keep until pruned | `configs.py`, `run_config.py` |
 | VER-41 | Reviews of nothing new train rubber-stamping | Medium | Lead with what changed around it; fold the rest | Confirm each rule; show everything | `pull/reviewer.py` |
 | VER-42 | The host file shares a name with the project's files | Medium | Keep the host file beside a `files/` tree, never in it | Reserve the name; a name a project can't produce | `pull/workdir.py`, `pull/unlocked.py`, `run_config.py` |
