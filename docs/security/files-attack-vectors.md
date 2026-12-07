@@ -46,7 +46,7 @@ Related vectors elsewhere: crafted mount points ([DEV-2](dev-container-attack-ve
 ### FILE-1: `scoter run` runs Git inside the project clone
 
 **Severity:** Critical.  **Status:** Closed.
-**Where:** `_setup_project_clone`, `_refresh_bundle` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
+**Where:** `_setup_project_clone` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `refresh_bundle` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
 
 When the project clone already existed, `scoter run` refreshed it by running `git fetch --all` on the host, with the clone as its working directory.  Git read the clone's `.git/config` and hooks, which an earlier container session could have rewritten.  A remote's `uploadpack` or `sshCommand` setting, or a `reference-transaction` hook, ran a program on the host.  Project verification didn't help: the clone isn't part of what's reviewed.
 
@@ -160,7 +160,7 @@ The project's run files used to be under the project directory (`.dev-env/`), so
 ### FILE-10: The clone's path through container symlinks
 
 **Severity:** High.  **Status:** Closed.
-**Where:** `_setup_project_clone` and `_check_real_dir` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
+**Where:** `_setup_project_clone` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `check_real_dir` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 The project file's old `container: workspace-subdir` put the clone in a sub-directory of the directory mounted in the container, beside the container's home directory, and the host joined the sub-path to it.  The container could replace a directory on that path with a symlink between sessions, so the next `scoter run` cloned into, ran Git in, or (with `--clean-workspace`) deleted a directory of the container's choosing, such as `~/bin` or `~/.ssh`.
 
@@ -173,7 +173,7 @@ Now the clone is the mounted directory itself (`project-state: paths: project-cl
 ### FILE-11: `kill --fetch` fetches from the wrong directory
 
 **Severity:** Low.  **Status:** Closed.
-**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py).
+**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py), through `fetch_changes` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py).
 
 With the old `workspace-subdir`, the environment record kept the mounted directory, not the clone below it, so `scoter kill --fetch` fetched from the container's home directory, or whatever repository the container made there.  The record now keeps the clone's directory, which is the mounted directory itself, and that's what the fetch reads.
 

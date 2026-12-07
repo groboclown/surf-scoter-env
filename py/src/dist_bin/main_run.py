@@ -34,6 +34,7 @@ from surf_scoter_lib import (
     running_env,
     setup_check,
     ssh_hosts,
+    vcs_clone,
 )
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.err import ActiveEnvErr, ConfigErr, SurfScoterErr
@@ -50,8 +51,6 @@ STAGED_PREFIX = "staged-"
 
 # The mode of the files in the settings directory the dev container mounts.
 MODE_SETTINGS_FILE = 0o666
-# The project's bundle: only read, by the container's user, whatever id it has.
-MODE_BUNDLE_FILE = 0o644
 
 
 @dataclass(frozen=True)
@@ -482,12 +481,12 @@ def _setup_project_clone(
     if clone_dir is None:
         clone_dir = config.require_path("project-state", "project-clone-dir")
         config.set_active_location("project-clone-dir", clone_dir)
-    _check_real_dir(clone_dir)
+    vcs_clone.check_real_dir(clone_dir)
     if clone_dir.exists() and clean:
         print(f"Cleaning out the project's clone ({clone_dir})")
         fileutil.rm(clone_dir)
     if vcs_section and (fetch or not clone_dir.exists()):
-        _refresh_bundle(config, vcs_section, setup_dir)
+        vcs_clone.refresh_bundle(config, vcs_section, setup_dir)
     if not clone_dir.exists():
         if vcs_section:
             print(f"Cloning your project into {clone_dir} ...")
@@ -499,44 +498,15 @@ def _setup_project_clone(
                     "project-clone-dir": str(clone_dir),
                 }
             )
-            _check_real_dir(clone_dir)
+            vcs_clone.check_real_dir(clone_dir)
             _point_clone_at_bundle(config, vcs_section, clone_dir, setup_dir)
         else:
             print("Not copying project into its clone (no version control system defined).")
             clone_dir.mkdir(parents=True)
     elif not fetch:
         print("Not giving the project's clone your newer commits (--no-project-fetch).")
-    _check_real_dir(clone_dir)
+    vcs_clone.check_real_dir(clone_dir)
     return clone_dir
-
-
-def _refresh_bundle(config: UserConfig, vcs_section: str, setup_dir: Path) -> None:
-    """Write the VCS's bundle of your branches into the setup directory, if it makes one.
-
-    It runs in your repository (`vcs-root`), never in the clone.  The file
-    is written beside the old one and renamed over it, readable by the
-    container's user under any id mapping.
-    """
-    if not config.has_run(vcs_section, "refresh-bundle"):
-        return
-    bundle = setup_dir / defaults.PROJECT_BUNDLE_FILE_NAME
-    temp = setup_dir / (defaults.PROJECT_BUNDLE_FILE_NAME + ".tmp")
-    fileutil.rm(temp)
-    res = config.run_command(
-        vcs_section, "refresh-bundle", on_error=OnError.RETURN, capture=Capture.NONE,
-        cwd=config.active_location("vcs-root") or config.active_location("project-dir"),
-        template={"bundle": str(temp)},
-    )
-    if res.returncode != 0 or not temp.is_file():
-        print(
-            "Couldn't bundle your project's branches (an empty repository has none); "
-            "the project's clone won't get your newer commits this run.",
-            file=sys.stderr,
-        )
-        fileutil.rm(temp)
-        return
-    os.chmod(temp, MODE_BUNDLE_FILE)
-    os.replace(temp, bundle)
 
 
 def _point_clone_at_bundle(
@@ -559,12 +529,6 @@ def _point_clone_at_bundle(
             "origin": f"{mount}/{defaults.PROJECT_BUNDLE_FILE_NAME}",
         },
     )
-
-
-def _check_real_dir(path: Path) -> None:
-    """Refuse `path` if it's there and isn't a real directory: a symlink, or a file."""
-    if os.path.lexists(path) and (os.path.islink(path) or not path.is_dir()):
-        raise ConfigErr(f"{path}: not a directory (or a symlink); remove it, and run again")
 
 
 def _make_state_dir(config: UserConfig) -> None:

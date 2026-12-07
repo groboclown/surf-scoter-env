@@ -1,0 +1,147 @@
+#SPDX:MIT
+"""Moving commits between your repository and the project clone.
+
+The project clone is the container's: everything in it, its `.git`
+directory included, was writable from inside the dev container.  So nothing
+here runs the VCS with the clone as its repository or working directory,
+which would read the clone's configuration and run its hooks (FILE-1).
+
+* Your commits go to the clone as a bundle (`refresh_bundle`), written by
+  the VCS in your repository into the setup directory, which the container
+  mounts read-only; Git in the container fetches from it.
+* The clone's commits come back by a fetch run in your repository
+  (`fetch_changes`), which only reads the clone's objects.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+from subprocess import SubprocessError  # nosec B404  # We know the security implications
+
+from . import defaults, fileutil
+from .err import ConfigErr, SurfScoterErr
+from .user_config import Capture, OnError, UserConfig
+
+# The project's bundle: only read, by the container's user, whatever id it has.
+MODE_BUNDLE_FILE = 0o644
+
+# A branch name, as a fetch and its review take one.  It goes into a VCS
+# command line, and into a refspec for Git, so it's held to what every VCS
+# allows of a plain branch name: no `:`, `+`, `*`, `^`, `~`, `?`, `[`, `\`,
+# space or control character, which a refspec or revision would read as
+# more than a name.
+BRANCH_CHARS = re.compile(r"[A-Za-z0-9._/-]+")
+MAX_BRANCH_CHARS = 255
+
+
+def check_real_dir(path: Path) -> None:
+    """Refuse `path` if it's there and isn't a real directory: a symlink, or a file."""
+    if os.path.lexists(path) and (os.path.islink(path) or not path.is_dir()):
+        raise ConfigErr(f"{path}: not a directory (or a symlink); remove it, and run again")
+
+
+def vcs_section(config: UserConfig, expected: str | None = None) -> str | None:
+    """The project's VCS section, or None when it has no VCS.
+
+    With `expected`, a VCS name such as `git`, it's an error for the project
+    to have no VCS, or another one: a command named for one VCS (`git-fetch`)
+    never quietly does something else.
+    """
+    section = config.get_vcs_section()
+    if expected is None:
+        return section
+    if section is None:
+        raise ConfigErr(f"the project has no version control system, not {expected}")
+    if section != config.get_vcs_section_for(expected):
+        raise ConfigErr(f"the project's version control system is {config.project_str('vcs')}, not {expected}")
+    return section
+
+
+def branch_name_problem(name: str) -> str | None:
+    """Why `name` can't be a branch to fetch, or None if it can be."""
+    if not name:
+        return "a branch name can't be empty"
+    if len(name) > MAX_BRANCH_CHARS:
+        return f"a branch name can't be longer than {MAX_BRANCH_CHARS} characters"
+    if not BRANCH_CHARS.fullmatch(name):
+        return "a branch name can only have letters, digits, `.`, `_`, `-` and `/`"
+    if name.startswith("-"):
+        return "a branch name can't start with `-`"
+    if ".." in name:
+        return "a branch name can't hold `..`"
+    for part in name.split("/"):
+        if not part:
+            return "a branch name can't start or end with `/`, or hold `//`"
+        if part.startswith(".") or part.endswith(".lock"):
+            return "no part of a branch name can start with `.`, or end with `.lock`"
+    if name.endswith("."):
+        return "a branch name can't end with `.`"
+    return None
+
+
+def refresh_bundle(config: UserConfig, vcs: str, setup_dir: Path) -> bool:
+    """Write the VCS's bundle of your branches into the setup directory; whether it did.
+
+    False, quietly, when the VCS makes no bundle (no `runs: refresh-bundle`);
+    False, having said why, when it couldn't make one.  It runs in your
+    repository (`vcs-root`), never in the clone.  The file is written beside
+    the old one and renamed over it, readable by the container's user under
+    any id mapping.  The setup directory is mounted whole, so a container
+    already running sees the new file.
+    """
+    if not config.has_run(vcs, "refresh-bundle"):
+        return False
+    bundle = setup_dir / defaults.PROJECT_BUNDLE_FILE_NAME
+    temp = setup_dir / (defaults.PROJECT_BUNDLE_FILE_NAME + ".tmp")
+    fileutil.rm(temp)
+    res = config.run_command(
+        vcs, "refresh-bundle", on_error=OnError.RETURN, capture=Capture.NONE,
+        cwd=config.active_location("vcs-root") or config.active_location("project-dir"),
+        template={"bundle": str(temp)},
+    )
+    if res.returncode != 0 or not temp.is_file():
+        print(
+            "Couldn't bundle your project's branches (an empty repository has none); "
+            "the project's clone won't get your newer commits this run.",
+            file=sys.stderr,
+        )
+        fileutil.rm(temp)
+        return False
+    os.chmod(temp, MODE_BUNDLE_FILE)
+    os.replace(temp, bundle)
+    return True
+
+
+def fetch_changes(config: UserConfig, *, project_clone_dir: str, project_dir: str, branch: str) -> bool:
+    """Fetch the project clone's `branch` into the project; False, having said why, if it can't be.
+
+    It runs the VCS's `fetch-changes-into` in your repository (`vcs-root`,
+    or else the project directory), which only reads the clone's objects.
+    """
+    try:
+        section = config.get_vcs_section()
+    except SurfScoterErr as err:
+        print(f"Can't fetch: {err}", file=sys.stderr)
+        return False
+    if section is None or not project_clone_dir or not project_dir:
+        print("Can't fetch: the project has no version control system, or no clone.", file=sys.stderr)
+        return False
+    root = config.active_location("vcs-root") or Path(project_dir)
+    print(f"Fetching {branch} from the project clone into {root}...")
+    try:
+        res = config.run_command(
+            section, "fetch-changes-into", cwd=Path(root), on_error=OnError.RETURN,
+            capture=Capture.NONE,
+            template={"project-clone-dir": project_clone_dir, "branch": branch},
+        )
+    except (OSError, SubprocessError, SurfScoterErr) as err:
+        print(f"Couldn't fetch: {err}", file=sys.stderr)
+        return False
+    if res.returncode != 0:
+        print("Couldn't fetch the project clone's changes.", file=sys.stderr)
+        return False
+    # TODO the review instructions are Git's: read them from the VCS section
+    #      (a `values:` entry of each `*-vcs` section in setup.yaml), so each
+    #      VCS gives its own.
+    print("Fetched.  Review them before you merge them (`show-fetch-changes`, for Git `git log -p HEAD..FETCH_HEAD`).")
+    return True
