@@ -37,14 +37,14 @@ That said, there are some cases where you need to extract data, such as gatherin
 - If you change the network settings, recheck every [required network property](security/network.md#required-properties).  The [settings documentation](security/settings.md) has a checklist.
 
 
-### Protect your own computer
+## Protect your own computer
 
 - Prefer a rootless container runtime.
 - On a shared computer, keep your home directory at mode `0700` or `0750`.
 - Treat everything inside the container, including your own IDE session there, as visible to the code it runs.
 
 
-### Review a project before you run it
+## Review a project before you run it
 
 A project's files (`.surf-scoter.d`) only suggest what its container can do.  `scoter run` never uses them as they are.  It runs *your* configuration, a copy you reviewed and approved with `scoter pull-project-config`, kept outside the project where it can't change behind your back.
 
@@ -86,7 +86,7 @@ For strongest safety, treat the project clone as untrusted from the host side:
     - A remote fetches the tags that point into what it brings back.  Git reads a tag before a branch of the same name, so a tag `main` made in the container makes `git log main`, `git diff main` and `git merge main` use the container's commit instead of your branch, with only an "ambiguous" warning.
 
   Naming the path, with `--no-tags`, as above, gives you the same `scoter/BRANCH` refs to review, and leaves `git pull scoter` and `git push scoter` with nothing to act on.
-- Never *push* into the clone: that runs its hooks on your computer.  `scoter run` gives the clone your newer commits as a bundle file, which the container fetches.
+- Never `git push` into the clone: that runs its hooks on your computer.  `scoter run` gives the clone your newer commits as a bundle file, which the container fetches as it starts; `scoter push` does the same for a running environment, with Git in the container doing the fetch, into the clone's `origin/*` branches.
 - Review what you bring back as untrusted code, especially build scripts, before you build or run it on your host.
 - Never run programs from the project clone on your host.
 - If anything looks suspicious, start over from a fresh clone and an empty persistent store with `scoter run --clean-project-clone --clean-persistent-store`.

@@ -1,6 +1,6 @@
 # Some General Usage Patterns
 
-Setting up your [user configuration](system-config-file.md) and each [project's setup](new-project-setup.md) can take up a lot of the air around using Surf Scoter.  However, what's most important is how you go about using it once it's all configured.  Well, second most important - [keeping it secure](lockdown-patterns.md) is most.
+Setting up your [user configuration](system-config-file.md) and each [project's setup](new-project-setup.md) can take up a lot of the air around using Surf Scoter.  However, what's most important is how you go about using it once it's all configured.  Well, second most important - [keeping it secure](patterns-lockdown.md) is most.
 
 
 ## Daily Task
@@ -22,12 +22,39 @@ run --policy-mode warn
 wait-env
 ```
 
+### Push And Pull Commits
+
+In modern development, you have a version control system (VCS).  Surf Scoter expects the project that you run in your dev environment to be VCS backed, and provides helpful commands to use it *safely*.
+
+***Safely*** is the key here.  It's very easy to accidentally use your VCS in such a way that it runs commands in the wrong context, specifically dev environment files run on your host.  To avoid that, the interactive shell makes it easy.
+
+If you forget which direction these mean, remember that your `scoter` commands, including stuff you run through `scoter interactive`, run *on your host*, so the commands reflect the actions from the host's perspective.
+
+**New changes came in.**  Someone pushed up some changes, and you want to use them.
+
+1. You first use your host command to pull in the changes (e.g. `git pull`).
+2. Then, put those into the dev environment.  From the interactive shell just use `push`, or, from the project directory `scoter push`.
+3. **For Git**, the push command copies the updates into the dev environment's `origin` remote.  This means, from the dev environment, you can pull in those changes with `git merge origin/main`  (or whichever branch you need).
+
+**Get your yummy changes.** You did work in the dev environment, and now it's time to extract them into your host for upload.
+
+1. In the dev environment, commit the work as usual.  **For Git**, use `git commit`.
+2. On your host, you can run `fetch` from the interactive shell, or `scoter fetch`.  This will copy over the branches from the dev environment into `scoter/NAME` (e.g. from `main` into `scoter/main`).
+
+   **Security side note:** For Git, this doesn't create a `scoter` remote, as that leads to the potential for running dev environment files in your host through the dev environment hooks.  While the fetch could also copy over tags, that leads to a different security issue; Git gives tag names a priority, so if it brought over a tag named `main`, that would take priority over the host branch named `main`.
+3. You can review the commits you brought in from the dev environment with `fetch --show BRANCH_NAME`.
+
+   With git, you can also run `git diff HEAD...scoter/main`.
+4. When you're satisfied with the changes, you can run on your host `git merge scoter/main`.
+
+For Git, there's a bit of oddness you may have noticed.  Your usual `git pull` then `git push` operations in the dev environment are different.  You need your `git pull`, but you skip out the `git push` and instead use `scoter fetch` from the host.  Running `git push` in the dev environment causes an error.
+
 ### Extract Logs
 
 To copy out the test log files onto your local computer for sharing with other people:
 
 ```
-get /opt/tests.log /tmp/
+fs-get /opt/tests.log /tmp/
 ```
 
 This copies the file `/opt/tests.log` out of the dev environment into `/tmp/tests.log` on your local computer.
@@ -37,7 +64,7 @@ This copies the file `/opt/tests.log` out of the dev environment into `/tmp/test
 Because the dev environment has strict network restrictions, you may find yourself needing to download something as a one-off basis.  Rather than shutting everything down, adding in the host rule, starting it up, downloading it, then restarting with that host disabled, you can download it outside the dev environment and push it into the dev environment.
 
 ```
-put /home/me/Downloads/records.csv /tmp/
+fs-put /home/me/Downloads/records.csv /tmp/
 ```
 
 This copies your `records.csv` file into `/tmp/records.csv` in the dev environment.
@@ -59,11 +86,6 @@ When you're finished with the dev environment, you can stop it:
 ```
 kill-env
 ```
-
-
-## Push Up Repo Changes
-
-You've followed all the smart, safe practices of Surf Scoter, and now you have in your dev environment work that you want to push up to GitHub.
 
 
 ## Project Setup

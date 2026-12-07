@@ -9,6 +9,9 @@ which would read the clone's configuration and run its hooks (FILE-1).
 * Your commits go to the clone as a bundle (`refresh_bundle`), written by
   the VCS in your repository into the setup directory, which the container
   mounts read-only; Git in the container fetches from it.
+  `fetch_in_container` has Git in a running dev container fetch it, run
+  as the container's user: Git in the container is on the container's side
+  already.
 * The clone's commits come back by a fetch run in your repository
   (`fetch_changes`), which only reads the clone's objects.
 """
@@ -18,7 +21,7 @@ import sys
 from pathlib import Path
 from subprocess import SubprocessError  # nosec B404  # We know the security implications
 
-from . import defaults, fileutil
+from . import compose, defaults, fileutil, review
 from .err import ConfigErr, SurfScoterErr
 from .user_config import Capture, OnError, UserConfig
 
@@ -32,6 +35,16 @@ MODE_BUNDLE_FILE = 0o644
 # more than a name.
 BRANCH_CHARS = re.compile(r"[A-Za-z0-9._/-]+")
 MAX_BRANCH_CHARS = 255
+
+# The VCS's command, in the dev container, that fetches your commits from the
+# bundle into the clone (`value-lists: container-fetch`), run there with
+# `docker: runs: exec-as`.
+CONTAINER_FETCH_LIST = "container-fetch"
+# How long it may take: the clone's configuration is the container's, so a
+# hook there could make it wait for good.
+CONTAINER_FETCH_TIMEOUT_SECONDS = 300
+# A container's name, or its user's, as `docker exec` takes one.
+CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def check_real_dir(path: Path) -> None:
@@ -193,3 +206,44 @@ def show_changes(config: UserConfig, *, project_dir: str, branch: str, vcs: str)
         print(f"Couldn't show the changes: {err}", file=sys.stderr)
         return False
     return res.returncode == 0
+
+
+def fetch_in_container(config: UserConfig, vcs: str, *, container: str, user: str) -> bool | None:
+    """Have the dev container's clone fetch the bundle; whether it did, or None when the VCS can't.
+
+    Runs the VCS's `value-lists: container-fetch` in the running
+    `container`, as `user`, in the clone's mount point there (`dev-container:
+    mounts: project-clone`), through `docker: runs: exec-as`.  It only
+    updates the clone's remote-tracking branches (`origin/*` for Git), never
+    its working tree.  What it prints is the container's, so it's cleaned
+    before it's shown.
+    """
+    command = config.value_list(vcs, CONTAINER_FETCH_LIST)
+    if not command:
+        return None
+    mount = config.dev_container_mounts().get("project-clone")
+    if mount is None or not compose.is_container_path(mount):
+        print(f"Can't fetch in the container: its `mounts: project-clone` isn't a plain path: {mount!a}", file=sys.stderr)
+        return False
+    for what, name in (("container", container), ("user", user)):
+        if not CONTAINER_NAME.fullmatch(name):
+            print(f"Can't fetch in the container: its {what} {name!a} isn't a plain name.", file=sys.stderr)
+            return False
+    print(f"Fetching your commits into the clone in {container}...")
+    try:
+        res = config.run_command(
+            "docker", "exec-as", on_error=OnError.RETURN, capture=Capture.BOTH,
+            template={"container": container, "user": user, "dir": mount},
+            extra_args=command, timeout=CONTAINER_FETCH_TIMEOUT_SECONDS,
+        )
+    except (OSError, SubprocessError, SurfScoterErr) as err:
+        print(f"Couldn't fetch in the container: {err}", file=sys.stderr)
+        return False
+    for stream in (res.stdout, res.stderr):
+        for line in (stream or b"").decode("utf-8", "replace").splitlines():
+            if line.strip():
+                print(f"  {review.clean(line)}")
+    if res.returncode != 0:
+        print(f"Couldn't fetch in the container (exit {res.returncode}).", file=sys.stderr)
+        return False
+    return True

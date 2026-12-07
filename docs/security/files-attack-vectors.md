@@ -46,7 +46,7 @@ Related vectors elsewhere: crafted mount points ([DEV-2](dev-container-attack-ve
 ### FILE-1: `scoter run` runs Git inside the project clone
 
 **Severity:** Critical.  **Status:** Closed.
-**Where:** `_setup_project_clone` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `refresh_bundle` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
+**Where:** `_setup_project_clone` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `refresh_bundle` and `fetch_in_container` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py), for `scoter run` and `scoter push` ([`main_push.py`](../../py/src/dist_bin/main_push.py)); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
 
 When the project clone already existed, `scoter run` refreshed it by running `git fetch --all` on the host, with the clone as its working directory.  Git read the clone's `.git/config` and hooks, which an earlier container session could have rewritten.  A remote's `uploadpack` or `sshCommand` setting, or a `reference-transaction` hook, ran a program on the host.  Project verification didn't help: the clone isn't part of what's reviewed.
 

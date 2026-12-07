@@ -255,6 +255,7 @@ class UserConfig:
         echo: Echo = Echo.SHOW,
         extra_args: Sequence[str] = (),
         stdin_data: bytes | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         """Run the given command.
 
@@ -262,7 +263,9 @@ class UserConfig:
         captured (by default, stdout); the others go to the user.  With
         `Echo.QUIET`, it doesn't say what it runs.  `extra_args` go after the
         command's own; `stdin_data` is its standard input, which is never
-        shown (secrets go that way, never on the command line).
+        shown (secrets go that way, never on the command line).  A command
+        still running after `timeout` seconds is killed, and raises
+        `subprocess.TimeoutExpired`.
         """
         cmd = self.require_run(section, run, template) + list(extra_args)
         if echo == Echo.SHOW:
@@ -277,6 +280,7 @@ class UserConfig:
             shell=False,
             env=self.command_env(section),
             input=stdin_data,
+            timeout=timeout,
         )
 
     def dev_container_sshd_port_env(self) -> str | None:

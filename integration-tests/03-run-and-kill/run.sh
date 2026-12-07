@@ -237,6 +237,15 @@ scoter fetch 'main:main' < /dev/null > "${IT_SANDBOX}/fetch-bad.log" 2>&1 && it_
 it_expect "${IT_SANDBOX}/fetch-bad.log" "a branch name can only have"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the clone ran something planted in it"; }
 
+it_say "scoter push gives the running container a new commit, without a restart or running Git in the clone on the host"
+host_git commit -q --allow-empty -m "While the second run is up"
+scoter push < /dev/null > "${IT_SANDBOX}/push.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "scoter push failed"; }
+it_expect "${IT_SANDBOX}/push.log" "Pushed."
+[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
+    || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the container didn't get the pushed commit"; }
+[ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "pushing ran something planted in the clone"; }
+
 it_say "stopping the second run"
 # As the first: a background command of a non-interactive shell starts with
 # SIGINT ignored, so the run can't be stopped as Ctrl-C would.

@@ -175,6 +175,11 @@ docker:
         # gateway's secrets go this way, never on a command line or in the
         # container's environment.  No `-t`: a terminal would echo the input.
         exec-stdin: ${exec} exec -i {x:container}
+        # Runs a program in a running container, as its user `{x:user}`, in
+        # its directory `{x:dir}`: the command goes after these arguments.
+        # `scoter push` has the dev container's clone fetch your bundled
+        # commits this way (`git-vcs: value-lists: container-fetch`).
+        exec-as: ${exec} exec -u {x:user} -w {x:dir} {x:container}
         # For `scoter cleanup --images`: the images whose name matches
         # `{x:pattern}` (such as `local-surf-scoter/*`), one `REPOSITORY:TAG` a
         # line; removing one; and removing the layers no image uses any more.
@@ -424,6 +429,15 @@ git-vcs:
     values:
         ignore-file: .gitignore
     value-lists:
+        # `scoter push`: the command, run in the dev container's clone (with
+        # `docker: runs: exec-as`), that fetches the bundle `refresh-bundle`
+        # wrote.  The clone's `origin` is the bundle, so this only updates its
+        # `origin/*` branches, never its working tree.  It runs in the
+        # container, so it's the container's Git, not yours.
+        container-fetch:
+            - git
+            - fetch
+            - origin
         # The environment variables these commands don't get.  A project can set
         # them as you enter its directory (a `.envrc`, say), and Git's own point
         # it at another repository (`GIT_DIR`), configuration (`GIT_CONFIG_*`),
@@ -1081,6 +1095,9 @@ verification:
             - dev-env:runs:network-gateway-mk-ca
             - dev-env:runs:network-gateway-mk-leaf
             - docker:runs:exec-stdin
+            # `scoter push`: what runs in the dev container, and as whom.
+            - docker:runs:exec-as
+            - git-vcs:value-lists:container-fetch
             # How the tools reach the container.
             - ssh:runs:proxy-command
             # The `listen` cmdlet's port forward: its local end listens on
