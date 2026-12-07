@@ -106,7 +106,7 @@ scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
 
 it_say "pulling the project"
-it_approve pull
+it_approve pull-project-config
 
 it_say "the secret store, only the user's"
 store=$( "${IT_DIST}/bin/gen-scoter-uc" --distribution-dir "${IT_DIST}" --project-dir "${IT_PROJECT}" \

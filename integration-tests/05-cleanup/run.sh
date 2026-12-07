@@ -25,12 +25,12 @@ STUB
 
 it_say "pulling a project, then moving it and pulling it again"
 it_project "${IT_ROOT}/02-re-pull/project"
-it_approve pull
+it_approve pull-project-config
 gone_id=$( scoter list -q )
 # The first configuration is for the old directory, which is gone now.
 mv "${IT_PROJECT}" "${IT_SANDBOX}/moved"
 IT_PROJECT="${IT_SANDBOX}/moved"
-it_approve pull
+it_approve pull-project-config
 kept_id=$( scoter list -q | grep -v "${gone_id}" )
 
 it_say "leaving a run's files and a project's state behind"

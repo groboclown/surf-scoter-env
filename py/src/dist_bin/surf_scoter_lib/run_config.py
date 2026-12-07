@@ -122,7 +122,7 @@ def _stage_locked(
     in_use = configs.load_config(verified, link.id, link.in_use)
     if in_use is None:
         raise RunRefused(
-            f"Your configuration in use ({link.in_use}) isn't in the store any more: run `scoter pull`, "
+            f"Your configuration in use ({link.in_use}) isn't in the store any more: run `scoter pull-project-config`, "
             "or `scoter switch` to another."
         )
     stage_config(verified, in_use, dest, limits)
@@ -251,7 +251,7 @@ def prepare(
     link = None if verified is None else configs.load_link(verified, project_dir, env_id)
     if verified is None or link is None or (link.in_use is None and link.unlocked is None):
         raise RunRefused(
-            "You have no configuration for this project: run `scoter pull` to review the project's "
+            "You have no configuration for this project: run `scoter pull-project-config` to review the project's "
             "files and make one."
         )
     with verified.locked():
@@ -384,4 +384,4 @@ def _project_changed(
         return f"The project's files can't be compared with your last pull: {review.clean(str(err))}"
     if live.manifest.id == recorded:
         return None
-    return "The project's files changed since your last pull: `scoter pull` reviews the changes."
+    return "The project's files changed since your last pull: `scoter pull-project-config` reviews the changes."

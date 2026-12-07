@@ -9,7 +9,7 @@ You can optionally specify a `Dockerfile` for that environment that lays on top 
 
 The build reads the file named `Dockerfile` in the container directory, and only that one: a `Containerfile` beside it, or a `Dockerfile.dev`, is just another file in the build context.
 
-Any change to the `Dockerfile` after you pull it, even to a comment, shows up: the next run says the project's files changed, and the next `scoter pull` shows the change for review.  The review shows the file's lines split as Docker splits them, with control characters (such as a lone carriage return) and Unicode line separators shown escaped, so nothing hides in a line.  Use LF or CRLF line endings.
+Any change to the `Dockerfile` after you pull it, even to a comment, shows up: the next run says the project's files changed, and the next `scoter pull-project-config` shows the change for review.  The review shows the file's lines split as Docker splits them, with control characters (such as a lone carriage return) and Unicode line separators shown escaped, so nothing hides in a line.  Use LF or CRLF line endings.
 
 ## Dos
 

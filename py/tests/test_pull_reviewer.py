@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""Test the default reviewer, the `scoter pull` porcelain, and cleaning up after pulls."""
+"""Test the default reviewer, the `scoter pull-project-config` porcelain, and cleaning up after pulls."""
 import datetime
 import io
 import os
@@ -19,7 +19,7 @@ from surf_scoter_lib.verified import configs, store
 
 from . import SRC_BIN
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR
-from .test_main_pull import PROJECT_FILE, PullBase
+from .test_main_pull_project_config import PROJECT_FILE, PullBase
 
 
 def _text(value: str, clean: str | None = None) -> dict:
@@ -255,7 +255,7 @@ class ScriptTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_GENERATOR, NEEDS_GENERATOR)
 class PorcelainTest(PullBase):
-    """`scoter pull`, with a reviewer that decides as told."""
+    """`scoter pull-project-config`, with a reviewer that decides as told."""
 
     def setUp(self) -> None:
         super().setUp()

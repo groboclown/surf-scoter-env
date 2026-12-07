@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""`scoter pull approve`: store a working directory as a locked configuration.
+"""`scoter pull-project-config approve`: store a working directory as a locked configuration.
 
 Approval never reads a report.  It takes a working directory's id and the
 id of the analysis the reviewer last showed, and:
@@ -37,7 +37,7 @@ class Approved:
     host_changes: list[str]
 
     def to_json(self) -> jdata.DictJsonData:
-        """As JSON data, as `scoter pull approve` prints it."""
+        """As JSON data, as `scoter pull-project-config approve` prints it."""
         return {
             "configuration": self.config_id,
             "name": self.name,
@@ -61,7 +61,7 @@ def approve(
     What happens to the configuration it replaces depends on where it was
     seeded from:
 
-    * the project (`scoter pull`): it's kept as `NAME.previous`, and the base,
+    * the project (`scoter pull-project-config`): it's kept as `NAME.previous`, and the base,
       the provenance and the review timers are reset;
     * the unlocked copy (`scoter lock`): the configuration unlocked from is
       retired, and the timers carry on, as a lock shows only what changed;

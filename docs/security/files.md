@@ -52,21 +52,22 @@ What goes in it is up to the dev container.  The distribution's `dev-env` contai
 
 ## Bringing changes back
 
-Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in the [main README](../../README.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone (`scoter kill --fetch BRANCH` does the same for one branch).  The clone can be a permanent remote of your repository, which brings back every branch:
+Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone (`scoter kill --fetch BRANCH` does the same for one branch).  Name the clone's path on each fetch, rather than adding it as a remote:
 
 ```sh
 cd ~/src/my-project
-# Once: the clone as a remote of your repository.
-git remote add scoter ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone
-git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-# Each time: every branch the container made, as scoter/BRANCH.
-git fetch --no-recurse-submodules scoter
+# Every branch the container made, as scoter/BRANCH, without its tags.
+git fetch --no-tags --no-recurse-submodules \
+    ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone \
+    '+refs/heads/*:refs/remotes/scoter/*'
 git log -p HEAD..scoter/my-branch
 ```
 
-Git runs in your repository, with your configuration and your hooks.  The clone's side is served by `git upload-pack`, which Git designs to be safe in an untrusted repository: it doesn't run the clone's hooks or the programs its configuration names.  `--no-recurse-submodules` keeps a `.gitmodules` in the fetched commits from sending your Git to other repositories.  Fetching carries only file contents and the executable bit, not ownership, group or other permission bits.
+Git runs in your repository, with your configuration and your hooks.  The clone's side is served by `git upload-pack`, which Git designs to be safe in an untrusted repository: it doesn't run the clone's hooks or the programs its configuration names.  `--no-recurse-submodules` keeps a `.gitmodules` in the fetched commits from sending your Git to other repositories.  `--no-tags` keeps the clone's tags out of your repository: Git reads `refs/tags/NAME` before `refs/heads/NAME`, so a tag the container names after one of your branches would stand in for that branch in `git log`, `git diff` and `git merge`.  Fetching carries only file contents and the executable bit, not ownership, group or other permission bits.
 
 Only ever fetch from the clone.  **Never push into it**: a push runs the clone's hooks on your host ([FILE-1](files-attack-vectors.md#file-1-scoter-run-runs-git-inside-the-project-clone)).
+
+**Don't make the clone a Git remote** (`git remote add scoter PATH`).  A remote turns the push above into an ordinary `git push scoter`, makes an unreviewed `git pull scoter BRANCH` one command away, and fetches the clone's tags unless `remote.scoter.tagOpt` is `--no-tags`.  Naming the path on each fetch gives the same `scoter/BRANCH` refs for review, and `git push scoter` and `git pull scoter` then fail, as there's no remote by that name.
 
 Review what arrives as untrusted code before merging, paying particular attention to:
 

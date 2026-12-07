@@ -46,7 +46,7 @@ That said, there are some cases where you need to extract data, such as gatherin
 
 ### Review a project before you run it
 
-A project's files (`.surf-scoter.d`) only suggest what its container can do.  `scoter run` never uses them as they are.  It runs *your* configuration, a copy you reviewed and approved with `scoter pull`, kept outside the project where it can't change behind your back.
+A project's files (`.surf-scoter.d`) only suggest what its container can do.  `scoter run` never uses them as they are.  It runs *your* configuration, a copy you reviewed and approved with `scoter pull-project-config`, kept outside the project where it can't change behind your back.
 
 The review is the moment that matters.  The files define how the container can communicate outside its sandbox, which means it can do things you're not ready for:
 
@@ -54,7 +54,7 @@ The review is the moment that matters.  The files define how the container can c
 - **The egress rules** (`egress` in `.surf-scoter.d/project.yaml`) say where the container may connect.
 - **The dev container's `Dockerfile` and `dev-env.yaml`** build and run the container.  Look for multi-line values in `dev-env.yaml`, a final `USER` other than an unprivileged user, and downloads in `RUN` steps.
 
-When the project's files change, the next run says so; `scoter pull` shows you what changed, and nothing changes what you run until you approve it.  Treat changes that come back from the project's clone the same way, before you commit them.
+When the project's files change, the next run says so; `scoter pull-project-config` shows you what changed, and nothing changes what you run until you approve it.  Treat changes that come back from the project's clone the same way, before you commit them.
 
 
 ## Don't run git or your IDE on the project clone from your host
@@ -68,18 +68,23 @@ For strongest safety, treat the project clone as untrusted from the host side:
 - Use your IDE through its remote connection to the container, not by opening the project clone's folder on the host.
 - Bring changes back by fetching from the project clone into your own repository, then review them before merging or cherry-picking
     - `scoter kill --fetch BRANCH` will bring in one branch.
-    - If you want to do it manually, the Git way is:
+    - If you want to do it manually, the Git way is to name the clone's path on each fetch:
       ```sh
       cd ~/src/my-project
-      # Once: the clone as a remote of your repository.
-      git remote add scoter ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone
-      git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-      # Each time: every branch the container made, as scoter/BRANCH.
-      git fetch --no-recurse-submodules scoter
+      # One branch the container made, as scoter/BRANCH, without its tags.
+      git fetch --no-tags --no-recurse-submodules \
+          ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone \
+          '+refs/heads/my-branch:refs/remotes/scoter/my-branch'
       git log -p HEAD..scoter/my-branch
       ```
 
-      Fetching reads the clone's objects without running its hooks or configured commands.
+      Use `'+refs/heads/*:refs/remotes/scoter/*'` to bring back every branch.  Fetching reads the clone's objects without running its hooks or configured commands.
+- **Don't add the clone as a Git remote** (`git remote add scoter ...`).  It's convenient, but it makes the unsafe commands as easy to type as the safe one:
+    - `git push scoter` pushes into the clone, which runs the clone's hooks and configured programs on your computer (see below).
+    - `git pull scoter BRANCH` merges the container's commits into your branch before you've looked at them.
+    - A remote fetches the tags that point into what it brings back.  Git reads a tag before a branch of the same name, so a tag `main` made in the container makes `git log main`, `git diff main` and `git merge main` use the container's commit instead of your branch, with only an "ambiguous" warning.
+
+  Naming the path, with `--no-tags`, as above, gives you the same `scoter/BRANCH` refs to review, and leaves `git pull scoter` and `git push scoter` with nothing to act on.
 - Never *push* into the clone: that runs its hooks on your computer.  `scoter run` gives the clone your newer commits as a bundle file, which the container fetches.
 - Review what you bring back as untrusted code, especially build scripts, before you build or run it on your host.
 - Never run programs from the project clone on your host.

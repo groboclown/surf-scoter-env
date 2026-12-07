@@ -74,12 +74,12 @@ When you start on a new project, and you want to configure Surf Scoter to work w
 
 A project can provide a `.surf-scoter.d/project.yaml` file with *recommendations* on how to use the project from within Surf Scoter.  However, these are just recommendations because otherwise you'd be trusting the project.  It's up to you to make the Smart and Safe Choices.
 
-From the project directory, you can use the `scoter pull` command to integrate those suggestions into your project configuration.  Because you're pulling in their suggestions, this isn't simple.  You need to review all the settings and code that they want to do.
+From the project directory, you can use the `scoter pull-project-config` command to integrate those suggestions into your project configuration.  Because you're pulling in their suggestions, this isn't simple.  You need to review all the settings and code that they want to do.
 
 Start by seeding your configuration with the suggestions:
 
 ```shell
-scoter pull seed [--ref REF | --working-tree]
+scoter pull-project-config seed [--ref REF | --working-tree]
 ```
 
 That will give you an unlocked configuration to examine and alter to fit your needs.
@@ -87,7 +87,7 @@ That will give you an unlocked configuration to examine and alter to fit your ne
 Then, you can run:
 
 ```shell
-scoter pull analyze WORKDIR-ID
+scoter pull-project-config analyze WORKDIR-ID
 ```
 
 to review the configuration with Surf Scoter.  If it outputs too much data, you can pass in the `--output FILE` arguments to send it to a file to review.
@@ -95,7 +95,7 @@ to review the configuration with Surf Scoter.  If it outputs too much data, you 
 When you're satisfied with it, you can approve the configuration:
 
 ```shell
-scoter pull approve WORKDIR-ID ANALYSIS-ID
+scoter pull-project-config approve WORKDIR-ID ANALYSIS-ID
 ```
 
 ### Start from a Template
@@ -170,7 +170,7 @@ The old one will still exist, and you can swap back to it.
 
 ### Incorporate Different Project Suggestions
 
-If the project includes an updated `.surf-scoter.d` directory, or you switch to a different branch that has a different directory, then you can use the [`scoter pull`](#the-project-has-hints) workflow, finishing on `scoter pull approve --name NAME` to save it under a different name.
+If the project includes an updated `.surf-scoter.d` directory, or you switch to a different branch that has a different directory, then you can use the [`scoter pull-project-config`](#the-project-has-hints) workflow, finishing on `scoter pull-project-config approve --name NAME` to save it under a different name.
 
 ### Swap to a Different Config
 

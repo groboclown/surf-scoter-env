@@ -89,8 +89,8 @@ it_say "user setup, and pulling a project that suggests a runtime"
 scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
 suggest "{cpus: 2, mem-limit: 2g, shm-size: 64g, environment: {MAVEN_OPTS: '-Xmx1g'}, features: [gpu]}"
-it_approve pull
-it_expect "${IT_SANDBOX}/pull.log" "5 project suggestion(s), 5 changed"
+it_approve pull-project-config
+it_expect "${IT_SANDBOX}/pull-project-config.log" "5 project suggestion(s), 5 changed"
 show "${IT_SANDBOX}/show.log"
 it_expect "${IT_SANDBOX}/show.log" '* cpus = `2`: applied'
 it_expect "${IT_SANDBOX}/show.log" '* mem-limit = `2g`: applied'
@@ -159,8 +159,8 @@ it_expect_not "${IT_SANDBOX}/show.log" '"cpus": 2'
 
 it_say "the project changes its suggestions, and the pull merges them again"
 suggest "{cpus: 8, mem-limit: 3g, features: [gpu]}"
-it_approve pull
-it_expect "${IT_SANDBOX}/pull.log" "3 project suggestion(s), 4 changed"
+it_approve pull-project-config
+it_expect "${IT_SANDBOX}/pull-project-config.log" "3 project suggestion(s), 4 changed"
 show "${IT_SANDBOX}/show.log"
 it_expect "${IT_SANDBOX}/show.log" '* cpus = `8`: declined'
 it_expect "${IT_SANDBOX}/show.log" '* mem-limit = `3g`: applied'

@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""`scoter pull seed`: copy the project's files into a new working directory.
+"""`scoter pull-project-config seed`: copy the project's files into a new working directory.
 
 Seeding is the only phase that reads the project, so every defensive rule
 is here (VER-23):
@@ -57,7 +57,7 @@ class Seeded:
     warnings: list[str]
 
     def to_json(self) -> jdata.DictJsonData:
-        """As JSON data, as `scoter pull seed` prints it."""
+        """As JSON data, as `scoter pull-project-config seed` prints it."""
         return {
             "id": self.workdir_id,
             "path": str(self.path),
@@ -182,7 +182,7 @@ def read_source(
         )
     if source == FROM_LOCKED:
         if link is None or link.in_use is None:
-            raise workdir.PullErr("No configuration is in use to review: `scoter pull` makes one.")
+            raise workdir.PullErr("No configuration is in use to review: `scoter pull-project-config` makes one.")
         in_use = configs.load_config(verified, link.id, link.in_use)
         if in_use is None:
             raise workdir.PullErr(f"Your configuration in use ({link.in_use}) isn't in the store any more.")

@@ -103,33 +103,35 @@ kill-env-cmdlet:
             Run `scoter kill OPTION ...`.  (`kill` stops one of this session's
             jobs, such as a `run`.)
 
-put-cmdlet:
+# `fs-put` and `fs-get` copy files, not commits: the `fs-` keeps them apart
+# from the commands that move commits between your repository and the clone.
+fs-put-cmdlet:
     runs:
         exec: ${docker:put-file}
     values:
         description: Copy a local file into the dev container.
         help: |
-            Usage: put LOCAL_FILE HOST_PATH
-            Copies the LOCAL_FILE, from your local computer, into the HOST_PATH
-            of the dev container.  If the HOST_PATH is a directory, then this
-            copies the local file into that directory, preserving the
-            original filename.
+            Usage: fs-put LOCAL_FILE CONTAINER_PATH
+            Copies the LOCAL_FILE, from your local computer, into the
+            CONTAINER_PATH of the dev container.  If the CONTAINER_PATH is a
+            directory, then this copies the local file into that directory,
+            preserving the original filename.
     value-lists:
         arguments:
             - host-file
             - container-path
 
-get-cmdlet:
+fs-get-cmdlet:
     runs:
         exec: ${docker:pull-file}
     values:
         description: Export a file from the dev container.
         help: |
-            Usage: get HOST_FILE LOCAL_PATH
-            Copies the HOST_FILE from the dev container into the LOCAL_PATH
-            of your local computer.  If the LOCAL_PATH is a directory, then
-            this copies the local file into that directory, preserving the
-            original filename.
+            Usage: fs-get CONTAINER_FILE LOCAL_PATH
+            Copies the CONTAINER_FILE from the dev container into the
+            LOCAL_PATH of your local computer.  If the LOCAL_PATH is a
+            directory, then this copies the file into that directory,
+            preserving the original filename.
     value-lists:
         arguments:
             - container-file
@@ -226,7 +228,7 @@ python:
             - ${script}
             - '{x:script}'
 
-# Pulling the project's files into your own configuration (`scoter pull`).
+# Pulling the project's files into your own configuration (`scoter pull-project-config`).
 pull:
     paths:
         # Where `scoter unlock` puts a configuration for you to edit, one
@@ -249,12 +251,12 @@ pull:
         # The template `scoter init` uses when it isn't given one.
         default-template: default
     runs:
-        # The reviewer `scoter pull` runs between seeding and approval, given
+        # The reviewer `scoter pull-project-config` runs between seeding and approval, given
         # the universal configuration file (`{x:universal}`), the working
         # directory's id (`{x:workdir}`) and a session file (`{x:session}`,
         # `surf-scoter-pull-session-1`), which it replaces with its decision:
         # `approve` with the analysis id it showed, or `deny`.  A reviewer
-        # builds on `scoter pull analyze` and `changed`.
+        # builds on `scoter pull-project-config analyze` and `changed`.
         # SECURITY: the reviewer is trusted setup.  It must show the project's
         # text only as plain text: the report's `clean` forms, never HTML or
         # Markdown, which could run the project's script (VER-26).  It only
@@ -586,7 +588,7 @@ dev-env:
         # `network-gateway-post-start` when its gateway needs it.
 
 
-# What the checks on a configuration look for (`scoter pull`, `scoter lock`,
+# What the checks on a configuration look for (`scoter pull-project-config`, `scoter lock`,
 # `scoter review`, and every `scoter run`), and where your configurations are
 # kept.
 #
@@ -1097,7 +1099,7 @@ verification:
         max-file-size: 16777216
         max-snapshot-size: 268435456
         # The review timers for the configuration in use, in days since you
-        # last reviewed it (`scoter pull` or `scoter review`); 0 turns one off
+        # last reviewed it (`scoter pull-project-config` or `scoter review`); 0 turns one off
         # (VER-20).  The notice: once `review-notice-first-days` pass, the next
         # run says the configuration hasn't been reviewed, and again once in
         # each `review-notice-every-days`.  The warning: every run warns.  The

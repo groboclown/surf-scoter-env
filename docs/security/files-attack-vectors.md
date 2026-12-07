@@ -89,7 +89,7 @@ The container's own files, in its persistent store, are a container volume, not 
 ### FILE-4: Host tools acting on the project clone
 
 **Severity:** High.  **Status:** By design; the developer must not use host tools there.
-**Where:** the developer's tools; the guidance in the [main README](../../README.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host).
+**Where:** the developer's tools; the guidance in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host).
 
 Many tools read configuration from the directory they run in: Git (hooks, `core.fsmonitor`), IDEs (`.vscode/tasks.json`, `.idea` run configurations, recommended extensions), environment managers (`.envrc`, `.mise.toml`, `.tool-versions`), and build tools (`Makefile`, `package.json` py/src/dist_bin).  Opening or running any of them in the project clone on the host runs the container's code there.  The same goes for a pull's working directory and your unlocked copy, which hold the project's files: seeding copies tool configuration only inside container directories (where it's build input), and says to open the working directory in the IDE's restricted mode.
 
@@ -105,7 +105,7 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 `git fetch` from the project clone runs nothing, but what it brings is code the container wrote.  Changes that are easy to miss in review:
 
 * build and test scripts, CI workflows, package manifests with install hooks;
-* anything in `.surf-scoter.d/` (the project file, and the dev containers' `Dockerfile`, `dev-env.yaml` and build files, and its `egress` rules).  These no longer change what the next environment may do: a run uses only your configuration, and a change to the project's files reaches it only through `scoter pull`'s review, which shows every change since your last pull in full.  What's left is the review's own gaps ([VER-3](verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts), [VER-27](verification-attack-vectors.md#ver-27-approval-cant-prove-a-person-reviewed)), and the developer committing such a change without looking;
+* anything in `.surf-scoter.d/` (the project file, and the dev containers' `Dockerfile`, `dev-env.yaml` and build files, and its `egress` rules).  These no longer change what the next environment may do: a run uses only your configuration, and a change to the project's files reaches it only through `scoter pull-project-config`'s review, which shows every change since your last pull in full.  What's left is the review's own gaps ([VER-3](verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts), [VER-27](verification-attack-vectors.md#ver-27-approval-cant-prove-a-person-reviewed)), and the developer committing such a change without looking;
 * `.vscode/`, `.idea/` and other settings tools act on when they open a folder;
 * symlinks, which point at host files once checked out on the host;
 * `.gitmodules` entries pointing at attacker-controlled repositories.

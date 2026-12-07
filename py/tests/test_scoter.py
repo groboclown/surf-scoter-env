@@ -359,7 +359,7 @@ class HelpTest(unittest.TestCase):
                 scoter.main(["scoter", "remove"])
                 scoter.main(["scoter", "run"])
                 scoter.main(["scoter", "list"])
-                scoter.main(["scoter", "pull"])
+                scoter.main(["scoter", "pull-project-config"])
         finally:
             scoter.load_config = original  # type: ignore[assignment]
         scope = scoter.ConfigScope

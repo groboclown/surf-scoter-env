@@ -1,7 +1,7 @@
 #SPDX:MIT
 """The default reviewer: a tree explorer in the terminal, over the analysis report.
 
-The porcelain (`scoter pull`) runs the setup's `pull: runs: reviewer` with
+The porcelain (`scoter pull-project-config`) runs the setup's `pull: runs: reviewer` with
 its own SUC, the working directory's id and a session file.  The session
 file holds the porcelain's options (`surf-scoter-pull-session-1`), and the
 reviewer replaces it with its decision: `approve` and the analysis id it
@@ -17,7 +17,7 @@ its contents through `review.file_lines`, and how it differs from the
 configuration in use.  Everything shown from the project is a report's
 `clean` text, or file contents made `visible` (VER-26).
 
-The loop (VER-28): before every prompt, `scoter pull changed` says whether
+The loop (VER-28): before every prompt, `scoter pull-project-config changed` says whether
 the working directory changed since the analysis on screen; if it did, it's
 analyzed again, and the new report compared with the last by finding id:
 `new` findings are marked, `same` ones keep what the developer did, and
@@ -125,17 +125,17 @@ class Phases(Protocol):
 
 @dataclass(frozen=True)
 class SubcommandPhases:
-    """The phases, run as `scoter pull analyze` and `changed`, with the SUC the reviewer was given."""
+    """The phases, run as `scoter pull-project-config analyze` and `changed`, with the SUC the reviewer was given."""
 
     config: UserConfig
 
     def _run(self, args: Sequence[str]) -> jdata.DictJsonData:
-        finished = subcommand.run(self.config, "pull", args, capture=True)
+        finished = subcommand.run(self.config, "pull-project-config", args, capture=True)
         if finished.code != 0 or finished.stdout is None:
-            raise workdir.PullErr(f"`scoter pull {args[0]}` failed")
+            raise workdir.PullErr(f"`scoter pull-project-config {args[0]}` failed")
         value = json.loads(finished.stdout)
         if not isinstance(value, dict):
-            raise workdir.PullErr(f"`scoter pull {args[0]}` printed something unexpected")
+            raise workdir.PullErr(f"`scoter pull-project-config {args[0]}` printed something unexpected")
         return value
 
     def analyze(self, workdir_id: str) -> jdata.DictJsonData:

@@ -46,7 +46,7 @@ egress:
     secrets: [GITHUB_TOKEN]
 ```
 
-Only an `https` rule, for a host named exactly, can carry secrets.  The review at `scoter pull` shows which secrets go to which host, and asks again when that changes.
+Only an `https` rule, for a host named exactly, can carry secrets.  The review at `scoter pull-project-config` shows which secrets go to which host, and asks again when that changes.
 
 Give a rule with secrets the fewest methods it needs.  Anything in the container can send the placeholder to that host, with those methods, and the gateway fills it in wherever it is in the request, the body included: with `POST`, code could put your token into a public gist.
 

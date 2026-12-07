@@ -157,7 +157,7 @@ it_tty() {
     esac
 }
 
-# it_approve COMMAND [ARGS...]: run `scoter COMMAND` (`pull`, `lock` or
+# it_approve COMMAND [ARGS...]: run `scoter COMMAND` (`pull-project-config`, `lock` or
 # `review`) through a terminal (the reviewer refuses to ask without one), and
 # approve what the reviewer shows as it stands: `a`, then `approve`.  Its
 # output goes to IT_SANDBOX/COMMAND.log.

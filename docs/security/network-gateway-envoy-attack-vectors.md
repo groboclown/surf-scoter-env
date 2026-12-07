@@ -11,7 +11,7 @@ For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.i
 
 | Input | Controlled by | Handled in |
 | --- | --- | --- |
-| Egress rules | Your configuration (the project's suggestion, reviewed at `scoter pull`) | [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) turns them into Envoy's routes |
+| Egress rules | Your configuration (the project's suggestion, reviewed at `scoter pull-project-config`) | [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) turns them into Envoy's routes |
 | `CONNECT` requests: the target, the `Host` header, other headers | Code in the dev container | Envoy's HTTP/1 codec and routes, as configured by [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
 | Requests to read hosts: TLS, HTTP/1.1 and HTTP/2, `:authority`, methods, paths, headers, bodies | Code in the dev container | Each read host's internal listener and routes, in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
 | Responses from read hosts, and their certificates | The upstream servers | Envoy's upstream TLS, checked against the image's system CAs |

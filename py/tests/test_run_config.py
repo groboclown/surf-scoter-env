@@ -16,7 +16,7 @@ from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, snapshot, store
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR
-from .test_main_pull import PROJECT_FILE, PullBase
+from .test_main_pull_project_config import PROJECT_FILE, PullBase
 
 ONLY_LS = PROJECT_FILE.replace('  - {command: sh, args: ["-c", {any: {}}]}\n', "")
 
@@ -91,7 +91,7 @@ class PrepareTest(PullBase):
         # The project's live files changing doesn't change what runs, but it's noticed (VER-21).
         (self.files / "env" / "Dockerfile").write_text("FROM changed\n", encoding="utf-8")
         prepared = self.prepare()
-        self.assertEqual(prepared.notices, ["The project's files changed since your last pull: `scoter pull` reviews the changes."])
+        self.assertEqual(prepared.notices, ["The project's files changed since your last pull: `scoter pull-project-config` reviews the changes."])
         self.assertEqual((prepared.staged / "files" / "env" / "Dockerfile").read_text(encoding="utf-8"), "FROM scratch\n")
 
     def test_program_gone(self) -> None:

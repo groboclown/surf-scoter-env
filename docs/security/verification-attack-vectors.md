@@ -193,7 +193,7 @@ The generator used to parse the live files while the snapshot read their bytes l
 **Severity:** High.  **Status:** Mitigated.
 **Where:** [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py).
 
-A directory under `.surf-scoter.d` may be a symlink an earlier fetch from the clone brought in, so a push that follows it writes outside the project ([FILE-10](files-attack-vectors.md#file-10-the-clones-path-through-container-symlinks)'s pattern on your own repository).  `scoter push` reads the project's files with the snapshot rules (a link or special file stops it), shows the change as a patch, and, once approved, writes relative to a directory descriptor with `O_NOFOLLOW` on each part of the path, replacing only regular files, each only if it still has the hash the patch showed.  It never deletes, and it pushes only a locked configuration.  `--yes` skips the patch, not the checks.  It refuses a project directory that is, or goes through, a symlink, or lies in the tools' own places.  Windows, without directory descriptors, is refused.
+A directory under `.surf-scoter.d` may be a symlink an earlier fetch from the clone brought in, so a push that follows it writes outside the project ([FILE-10](files-attack-vectors.md#file-10-the-clones-path-through-container-symlinks)'s pattern on your own repository).  `scoter write-project-config` reads the project's files with the snapshot rules (a link or special file stops it), shows the change as a patch, and, once approved, writes relative to a directory descriptor with `O_NOFOLLOW` on each part of the path, replacing only regular files, each only if it still has the hash the patch showed.  It never deletes, and it pushes only a locked configuration.  `--yes` skips the patch, not the checks.  It refuses a project directory that is, or goes through, a symlink, or lies in the tools' own places.  Windows, without directory descriptors, is refused.
 
 **Red team:** plant a symlinked directory in `.surf-scoter.d`, or change a file between the patch and the write, and push.
 
@@ -211,7 +211,7 @@ A configuration's resolved values (absolute program paths) live only in its host
 **Severity:** Low.  **Status:** By design.
 **Where:** `_timers` in [`run_config.py`](../../py/src/dist_bin/surf_scoter_lib/run_config.py); `verification: values: review-*` in [`setup.yaml`](../../dist-files/setup.yaml).
 
-The permissions behind a configuration's cloud services can change while it stays the same.  Your setup chooses from three timers, counted from your last review (`scoter pull` or `scoter review`; not `scoter lock`): a notice (on by default, after 30 days, then every 7), a warning on every run, and an expiry that stops runs.  The warning and the expiry are off by default, as forced reviews of an unchanged configuration train rubber-stamping ([VER-41](#ver-41-reviews-of-nothing-new-train-rubber-stamping)).  Turning the notice off, or lengthening it, is a guarded change.
+The permissions behind a configuration's cloud services can change while it stays the same.  Your setup chooses from three timers, counted from your last review (`scoter pull-project-config` or `scoter review`; not `scoter lock`): a notice (on by default, after 30 days, then every 7), a warning on every run, and an expiry that stops runs.  The warning and the expiry are off by default, as forced reviews of an unchanged configuration train rubber-stamping ([VER-41](#ver-41-reviews-of-nothing-new-train-rubber-stamping)).  Turning the notice off, or lengthening it, is a guarded change.
 
 ### VER-21: Pulls that never happen
 
@@ -272,7 +272,7 @@ The default reviewer needs a terminal and has no `--yes`, but a reviewer of your
 **Severity:** Medium.  **Status:** Mitigated.
 **Where:** `approve` in [`pull/approve.py`](../../py/src/dist_bin/surf_scoter_lib/pull/approve.py); `changed` in [`pull/analyze.py`](../../py/src/dist_bin/surf_scoter_lib/pull/analyze.py); [`pull/reviewer.py`](../../py/src/dist_bin/surf_scoter_lib/pull/reviewer.py).
 
-The working directory can change between the analysis on screen and approval (an editor saving a file, a reviewer bug).  Approval takes the analysis id, snapshots the working directory and its host file again, and refuses unless they're exactly what that analysis named.  The default reviewer checks `scoter pull changed` before every prompt, analyzes again when anything changed, and compares findings by id, marking what's new.
+The working directory can change between the analysis on screen and approval (an editor saving a file, a reviewer bug).  Approval takes the analysis id, snapshots the working directory and its host file again, and refuses unless they're exactly what that analysis named.  The default reviewer checks `scoter pull-project-config changed` before every prompt, analyzes again when anything changed, and compares findings by id, marking what's new.
 
 ### VER-29: Skipping seeding
 
@@ -306,7 +306,7 @@ A host file read from the project's tree would let the project choose the progra
 **Severity:** Medium.  **Status:** By design.
 **Where:** [`run_config.py`](../../py/src/dist_bin/surf_scoter_lib/run_config.py); [`pull/lifecycle.py`](../../py/src/dist_bin/surf_scoter_lib/pull/lifecycle.py).
 
-An unlocked copy runs as it is, unreviewed, with its commands resolved as each run starts: an exemption by another name, possibly left unlocked for good.  Each run warns; after `pull: values: unlock-reminder-days` the warning lists what it allows, and a setup can stop runs after `unlock-days`.  `scoter push` refuses an unlocked configuration, and the checks still run.
+An unlocked copy runs as it is, unreviewed, with its commands resolved as each run starts: an exemption by another name, possibly left unlocked for good.  Each run warns; after `pull: values: unlock-reminder-days` the warning lists what it allows, and a setup can stop runs after `unlock-days`.  `scoter write-project-config` refuses an unlocked configuration, and the checks still run.
 
 ### VER-34: A kept working directory
 

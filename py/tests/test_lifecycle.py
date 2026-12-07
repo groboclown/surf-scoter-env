@@ -15,7 +15,7 @@ from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, store
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR
-from .test_main_pull import PROJECT_FILE, PullBase
+from .test_main_pull_project_config import PROJECT_FILE, PullBase
 
 ONLY_LS = PROJECT_FILE.replace('  - {command: sh, args: ["-c", {any: {}}]}\n', "")
 

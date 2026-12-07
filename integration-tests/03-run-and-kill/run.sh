@@ -87,7 +87,7 @@ scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
 
 it_say "pulling the project"
-it_approve pull
+it_approve pull-project-config
 
 it_say "starting the run (building the images; this can take a while)"
 start_run "${IT_SANDBOX}/run.log"
@@ -222,9 +222,9 @@ start_run "${IT_SANDBOX}/run2.log"
 it_say "the container's commits come back by fetching from the clone"
 in_clone -c user.name=it -c user.email=it@example.invalid switch -q -c from-container
 in_clone -c user.name=it -c user.email=it@example.invalid commit -q --allow-empty -m "From the container"
-host_git remote add scoter "${clone}"
-host_git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-host_git fetch -q --no-recurse-submodules scoter
+in_clone tag main
+host_git fetch -q --no-tags --no-recurse-submodules "${clone}" '+refs/heads/*:refs/remotes/scoter/*'
+[ -z "$( host_git tag -l main )" ] || it_fail "the clone's tag came back with its branches"
 [ "$( host_git rev-parse scoter/from-container )" = "$( in_clone rev-parse from-container )" ] \
     || it_fail "the container's branch didn't come back"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the clone ran something planted in it"; }

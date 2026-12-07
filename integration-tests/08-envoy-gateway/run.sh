@@ -112,7 +112,7 @@ scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
 
 it_say "pulling the project"
-it_approve pull
+it_approve pull-project-config
 
 it_say "starting the run (building the images; this can take a while)"
 start_run "${IT_SANDBOX}/run.log"

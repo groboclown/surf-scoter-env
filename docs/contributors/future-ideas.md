@@ -23,7 +23,7 @@ Left for a pass with a Windows machine to test on:
 
 ## Pulling without a person
 
-For automation.  `scoter pull` needs a terminal, and has no `--yes`: approval is meant to follow a person's look.  A setup can already name a reviewer of its own (`pull: runs: reviewer`), which approves by whatever rule it likes, so automation isn't prevented, only discouraged ([VER-27](user-owned-project-files.md#ver-27-approval-cant-prove-a-person-reviewed)).  A stock policy reviewer could make the safe version easy: approve only when no finding warns or refuses, nothing changed since the base but files a list names, and every host command's program is one the user already approved; otherwise deny, saying why, for a person to `scoter pull` by hand.  It would build on `scoter pull analyze`'s report and its finding ids, like any reviewer.
+For automation.  `scoter pull-project-config` needs a terminal, and has no `--yes`: approval is meant to follow a person's look.  A setup can already name a reviewer of its own (`pull: runs: reviewer`), which approves by whatever rule it likes, so automation isn't prevented, only discouraged ([VER-27](user-owned-project-files.md#ver-27-approval-cant-prove-a-person-reviewed)).  A stock policy reviewer could make the safe version easy: approve only when no finding warns or refuses, nothing changed since the base but files a list names, and every host command's program is one the user already approved; otherwise deny, saying why, for a person to `scoter pull-project-config` by hand.  It would build on `scoter pull-project-config analyze`'s report and its finding ids, like any reviewer.
 
 
 ## A `drop-env` for Docker

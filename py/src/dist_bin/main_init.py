@@ -6,7 +6,7 @@ A Surf Scoter sub-command.
 Start your configuration for a project with no Surf Scoter files of its own,
 from a distribution template (`scoter unlock --from-template NAME`, made
 friendly).  It refuses when the project already has a project files directory,
-and never writes into the project: `scoter push` does that.
+and never writes into the project: `scoter write-project-config` does that.
 """
 import sys
 from collections.abc import Sequence

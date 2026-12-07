@@ -56,7 +56,7 @@ def run_list(config: UserConfig, *, listing: Listing = Listing.FULL) -> int:
             print("  " + review.clean(remove.describe(each, link)))
     if not quiet:
         if not count:
-            print("You have no configurations.  `scoter pull` makes one from a project's files.")
+            print("You have no configurations.  `scoter pull-project-config` makes one from a project's files.")
         else:
             projects = sum(1 for _, _, found in listed if found)
             print(

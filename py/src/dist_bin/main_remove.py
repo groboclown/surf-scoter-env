@@ -6,7 +6,7 @@ A Surf Scoter sub-command.
 Removes your locked configurations: by their id (as `scoter list`
 shows it), for any project; or, for the current project, by name, or all of
 them.  Only your copies go: the project's own files are never touched.  Removing the one in use leaves the project with none: its next run
-asks for `scoter pull`.  One a running environment uses goes once it stops.
+asks for `scoter pull-project-config`.  One a running environment uses goes once it stops.
 Without any, lists the current project's configurations.
 
 `scoter remove $(scoter list -q)` removes every configuration.
@@ -87,7 +87,7 @@ def run_remove(
     print(f"Removed {len(removed)}:")
     for project_dir, config_id in removed:
         print(f"  {review.clean(project_dir)}: {config_id}")
-    print("A project left without a configuration in use asks for `scoter pull` at its next run.")
+    print("A project left without a configuration in use asks for `scoter pull-project-config` at its next run.")
     return 0
 
 

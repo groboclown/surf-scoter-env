@@ -109,7 +109,7 @@ class RemoveTest(StoreTest):
         code, out, _ = self.run_remove()
         self.assertEqual(code, 0)
         self.assertIn("nothing to remove", out)
-        self.assertEqual(self.run_list(), (0, "You have no configurations.  `scoter pull` makes one from a project's files.\n"))
+        self.assertEqual(self.run_list(), (0, "You have no configurations.  `scoter pull-project-config` makes one from a project's files.\n"))
 
     def test_list_and_remove_by_name(self) -> None:
         """The project's configurations are listed; one removed by name leaves the project without one in use."""

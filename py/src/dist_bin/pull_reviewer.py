@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""The default reviewer for `scoter pull`: explore the working directory in the terminal.
+"""The default reviewer for `scoter pull-project-config`: explore the working directory in the terminal.
 
 Usage: pull_reviewer.py UNIVERSAL WORKDIR-ID SESSION
 
@@ -26,7 +26,7 @@ def main(argv: Sequence[str]) -> int:
     if not can_ask():
         print(
             "The review needs a terminal for its input and output.  Automation provides its own "
-            "files; a person vets them with `scoter pull`.",
+            "files; a person vets them with `scoter pull-project-config`.",
             file=sys.stderr,
         )
         return 2
