@@ -93,7 +93,7 @@ The dev container keeps its own files between runs, such as its IDE server, cach
 
 ## Configurations
 
-Each project you pull keeps your configurations of it, with a copy of their files: the one in use, and, after a pull replaces it, the one before it (`default.previous`).  `scoter lock` and `scoter review` replace the one they start from, so they don't pile up.
+Each project you pull keeps your configurations of it, with a copy of their files: the one in use, and, after a pull replaces it, the one before it (`default.previous`).  `scoter lock` and `scoter review` replace the one they start from, so they don't pile up; `scoter lock --name NEW` is the exception, as it keeps the one it starts from and adds `NEW` beside it.  `scoter remove NAME` removes one you no longer want.
 
 `scoter list` lists them all, for every project, with how much space their copies take:
 

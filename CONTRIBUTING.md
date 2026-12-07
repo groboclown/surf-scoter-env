@@ -140,3 +140,10 @@ New releases must pass these gates:
 * Changelog updated.
 * Changes merged into the `main` branch.
 * **All builds pass.** All builds pass.  Includes lint and tests.
+
+Then, to release:
+
+1. Create and push into Github a tag off of the `main` branch in the format `vMAJOR.MINOR.PATCH`, with the version number matching the contents of the [`version.txt`](version.txt) file.
+2. Run the `release` workflow off the newly minted tag.  This will construct a draft release for review.
+3. Have stake-holder signoff on the release.
+4. Mark the release as ready.
