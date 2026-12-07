@@ -9,9 +9,9 @@ It replaced the acceptance flow of [projects in v1](projects-v1.md), where the d
 
 * The developer keeps their own Surf Scoter files for each environment: a project file and container directories, in the same layout as `.surf-scoter.d`.
 * While locked, the copy lives in space `scoter` controls (the verified store), where it can't be changed by accident.  `scoter unlock` moves it to a directory the setup names, for editing, and `scoter lock` moves it back after a review, or `scoter lock --revert` throws the edits away (see [locking and unlocking](#locking-and-unlocking)).  `scoter` links each project directory to its copy.
-* `scoter unlock --from-template NAME` starts a configuration from a template in the distribution, instead of the project's files.  The developer works on it unlocked, `scoter lock` reviews and stores it, and `scoter push` can offer it to the project.  `scoter init` is its friendly form for new users, for a project with no `.surf-scoter.d` ([starting from a template](#starting-from-a-template)).
-* `scoter pull` brings in the project's suggested `.surf-scoter.d`, and later changes to it.
-* `scoter push` offers the developer's copy back to the project, for project owners.
+* `scoter unlock --from-template NAME` starts a configuration from a template in the distribution, instead of the project's files.  The developer works on it unlocked, `scoter lock` reviews and stores it, and `scoter write-project-config` can offer it to the project.  `scoter init` is its friendly form for new users, for a project with no `.surf-scoter.d` ([starting from a template](#starting-from-a-template)).
+* `scoter pull-project-config` brings in the project's suggested `.surf-scoter.d`, and later changes to it.
+* `scoter write-project-config` offers the developer's copy back to the project, for project owners.
 * `scoter run` builds and runs only from the developer's copy.  It trusts the copy the way it trusts the developer's setup files, but runs the refusal checks again on every run, and runs host commands only from the resolved paths in its [host file](#the-host-file).
 
 **Why:** a project's files never decide what runs.  Only the developer's own files do, and a project's suggestion reaches them only through a pull the developer asks for.
@@ -85,7 +85,7 @@ The merge (VER-12), the pull writing files (VER-13), the pull's source (VER-14),
 
 **In every case:** refuse a target `.surf-scoter.d` that's a symlink, or that resolves into the clone, the state directories or the verified store.
 
-**Decided:** B's format for the approval, and A for the write.  `scoter push` shows the change as a patch, in `git diff` format, and asks the developer to approve it.  Once approved, it writes the files itself, as A describes.  `--yes` approves without asking.
+**Decided:** B's format for the approval, and A for the write.  `scoter write-project-config` shows the change as a patch, in `git diff` format, and asks the developer to approve it.  Once approved, it writes the files itself, as A describes.  `--yes` approves without asking.
 
 **Rules:**
 
@@ -101,7 +101,7 @@ The merge (VER-12), the pull writing files (VER-13), the pull's source (VER-14),
 
 When the project has no `.surf-scoter.d` yet, as after [starting from a template](#starting-from-a-template), the push creates it; see [VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd).
 
-**In the code:** [`pull/push.py`](../../py/src/dist_bin/surf_scoter_lib/pull/push.py) and [`main_push.py`](../../py/src/dist_bin/main_push.py).  Windows, which has no directory descriptors, is refused.
+**In the code:** [`pull/write_project_config.py`](../../py/src/dist_bin/surf_scoter_lib/pull/write_project_config.py) and [`main_write_project_config.py`](../../py/src/dist_bin/main_write_project_config.py).  Windows, which has no directory descriptors, is refused.
 
 ### VER-16: the push leaks host details
 
@@ -117,7 +117,7 @@ When the project has no `.surf-scoter.d` yet, as after [starting from a template
 
 ### VER-39: the first push creates the project's `.surf-scoter.d`
 
-**Risk** (Medium): after `scoter init` ([starting from a template](#starting-from-a-template)), the project has no `.surf-scoter.d`, and the first `scoter push` creates it.  (This was `scoter init`'s own risk while it wrote into the project; `init` now writes only the unlocked copy.)  A path through a symlink, such as a `.surf-scoter.d` link brought back from the clone ([FILE-10](../security/files-attack-vectors.md#file-10-the-clones-path-through-container-symlinks)'s pattern), could send the writes outside the project.  A `.surf-scoter.d` that appears between the push's check and its write could be overwritten, or mixed with the configuration into something nobody wrote.
+**Risk** (Medium): after `scoter init` ([starting from a template](#starting-from-a-template)), the project has no `.surf-scoter.d`, and the first `scoter write-project-config` creates it.  (This was `scoter init`'s own risk while it wrote into the project; `init` now writes only the unlocked copy.)  A path through a symlink, such as a `.surf-scoter.d` link brought back from the clone ([FILE-10](../security/files-attack-vectors.md#file-10-the-clones-path-through-container-symlinks)'s pattern), could send the writes outside the project.  A `.surf-scoter.d` that appears between the push's check and its write could be overwritten, or mixed with the configuration into something nobody wrote.
 
 **Options:**
 
@@ -154,7 +154,7 @@ When the project has no `.surf-scoter.d` yet, as after [starting from a template
 
 **Rules:**
 
-* **What counts as a review.**  An approval from [`scoter review`](#reviewing-again-scoter-review), which shows the whole configuration, or from `scoter pull`, which shows everything the project supplies, resets the timers.  `scoter lock` doesn't: it shows only what changed since the configuration was unlocked.  A denied review resets nothing.
+* **What counts as a review.**  An approval from [`scoter review`](#reviewing-again-scoter-review), which shows the whole configuration, or from `scoter pull-project-config`, which shows everything the project supplies, resets the timers.  `scoter lock` doesn't: it shows only what changed since the configuration was unlocked.  A denied review resets nothing.
 * **Expiry** never stops an environment that's already running; it stops the next `scoter run`.  The refusal says how long ago the configuration was reviewed, and to run `scoter review`.
 * The notice and the warning list the egress rules and host commands, so even a developer who never reviews sees what they've allowed.
 * Turning off the notice, or lengthening any timer beyond the distribution's value, is a [guarded](../system-config-file.md#guarded-settings) weakening that `scoter user-setup` reports.  Turning on the expiry or the warning isn't.
@@ -186,7 +186,7 @@ When the project has no `.surf-scoter.d` yet, as after [starting from a template
 
 ## Designing the pull
 
-This section designs `scoter pull` from a project.  There's no pull from a template: a template starts an unlocked copy, which `scoter lock` reviews ([starting from a template](#starting-from-a-template)).  It deals with VER-3 and VER-10, the risks VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 from earlier versions of this page, and [BRIDGE-11](../security/host-bridge-attack-vectors.md#bridge-11-the-hosts-path-lookup).
+This section designs `scoter pull-project-config` from a project.  There's no pull from a template: a template starts an unlocked copy, which `scoter lock` reviews ([starting from a template](#starting-from-a-template)).  It deals with VER-3 and VER-10, the risks VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 from earlier versions of this page, and [BRIDGE-11](../security/host-bridge-attack-vectors.md#bridge-11-the-hosts-path-lookup).
 
 A pull has four phases, in this order:
 
@@ -204,7 +204,7 @@ The project's `.surf-scoter.d` has exactly two uses:
 1. **Discovery.**  `scoter` finds where it is, to know where the project is, and so seeding knows what to copy into the developer's space.
 2. **Nothing else reads it as configuration.**  Every reference to a project file or container directory points within a copy: the developer's configuration, locked or unlocked, as staged for the command, or, while seeding, the staged copy of the snapshot that's about to become one.  A parent container found by name, a `dir` or `file` parent, the dev container and the build context are looked for only in that copy or in the developer's own `dev-containers-search` list.  The rule holds inside every copy, so seeding's generator run, the analysis, a run and `scoter lock` all resolve the same way, and none of them can step out of the copy into the live project.
 
-The live directory is otherwise touched only by commands that move files across the boundary on purpose, each with its own rules: seeding copies out of it, `scoter push` writes into it ([VER-15](#ver-15-the-push-writes-into-the-project-tree), and [VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd) when it creates it), and `scoter run` hashes it, never parsing it, for [VER-21](#ver-21-pulls-that-never-happen)'s one-line notice.
+The live directory is otherwise touched only by commands that move files across the boundary on purpose, each with its own rules: seeding copies out of it, `scoter write-project-config` writes into it ([VER-15](#ver-15-the-push-writes-into-the-project-tree), and [VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd) when it creates it), and `scoter run` hashes it, never parsing it, for [VER-21](#ver-21-pulls-that-never-happen)'s one-line notice.
 
 The acceptance flow assumed the opposite in several places, which changed:
 
@@ -220,27 +220,27 @@ The acceptance flow assumed the opposite in several places, which changed:
 
 ### Commands
 
-Each phase is a plumbing command, and `scoter pull` is the porcelain that runs them:
+Each phase is a plumbing command, and `scoter pull-project-config` is the porcelain that runs them:
 
-* `scoter pull seed SOURCE` makes a working directory, and prints its id.
-* `scoter pull analyze WORKDIR-ID` writes the analysis report.  It changes nothing.
+* `scoter pull-project-config seed SOURCE` makes a working directory, and prints its id.
+* `scoter pull-project-config analyze WORKDIR-ID` writes the analysis report.  It changes nothing.
 * The **reviewer** is a program the setup names, `pull: runs: reviewer`.  The default is the built-in terminal explorer; a developer can name a graphical or IDE reviewer instead, built on the report.  The reviewer runs `analyze` again as the developer edits.
-* `scoter pull changed WORKDIR-ID ANALYSIS-ID` lists the working directory's files that were added, removed or changed since an analysis, without analyzing them ([VER-28](#ver-28-approving-something-other-than-what-was-shown)).  It changes nothing.
-* `scoter pull approve WORKDIR-ID ANALYSIS-ID` stores the working directory as a locked configuration.
+* `scoter pull-project-config changed WORKDIR-ID ANALYSIS-ID` lists the working directory's files that were added, removed or changed since an analysis, without analyzing them ([VER-28](#ver-28-approving-something-other-than-what-was-shown)).  It changes nothing.
+* `scoter pull-project-config approve WORKDIR-ID ANALYSIS-ID` stores the working directory as a locked configuration.
 
-`scoter pull` seeds, stops with "nothing to pull" when the source is unchanged since the last pull, analyzes, runs the reviewer, approves when the reviewer reports that the developer approved, and removes the working directory.
+`scoter pull-project-config` seeds, stops with "nothing to pull" when the source is unchanged since the last pull, analyzes, runs the reviewer, approves when the reviewer reports that the developer approved, and removes the working directory.
 
 Three porcelain commands run the same phases, and differ only in where seeding reads from:
 
 | Command | Seeds from | Approval |
 | --- | --- | --- |
-| `scoter pull` | the project's `.surf-scoter.d` | a new locked configuration, which the link then points at |
+| `scoter pull-project-config` | the project's `.surf-scoter.d` | a new locked configuration, which the link then points at |
 | `scoter lock` | the unlocked copy | a new locked configuration; the unlocked copy is removed |
 | `scoter review` | the locked configuration in use | a new locked configuration; the one reviewed is removed |
 
-Only `scoter pull` skips the review when nothing changed; the other two are asked for because the developer wants to look.
+Only `scoter pull-project-config` skips the review when nothing changed; the other two are asked for because the developer wants to look.
 
-The reviewer could be the orchestrating command instead.  Keeping orchestration in `scoter pull` means a replaced reviewer only decides *whether* to approve: it can't skip seeding, and it can't approve without approval's checks.
+The reviewer could be the orchestrating command instead.  Keeping orchestration in `scoter pull-project-config` means a replaced reviewer only decides *whether* to approve: it can't skip seeding, and it can't approve without approval's checks.
 
 **Rules:**
 
@@ -249,14 +249,14 @@ The reviewer could be the orchestrating command instead.  Keeping orchestration 
 
 **Finding the project without reading it.**  `scoter` normally runs the generator on the project it finds, which parses the live project file.  Every command but `cleanup` and `list` is in the found scope ([`subcmd-no-project.txt`](../../py/src/dist_bin/subcmd-no-project.txt) lists those two): `scoter` finds the project, its repository and its branch, records them in the SUC's `found-project`, and stops there.  The phases run the generator only on copies, with `--project-dir` the found project and `--config-dir` the copy.
 
-**How the commands call each other.**  `scoter.py` builds the system universal configuration file (the SUC) for a sub-command, saves it to a private temporary file, and runs `main_NAME.py` with it through the setup's `python: runs: sub-command`.  The porcelains (`pull`, `lock`, `review`) then have to run the phases, and the reviewer has to call `analyze` and `changed` back.  Two ways to do that:
+**How the commands call each other.**  `scoter.py` builds the system universal configuration file (the SUC) for a sub-command, saves it to a private temporary file, and runs `main_NAME.py` with it through the setup's `python: runs: sub-command`.  The porcelains (`pull-project-config`, `lock`, `review`) then have to run the phases, and the reviewer has to call `analyze` and `changed` back.  Two ways to do that:
 
-* **A. Sub-sub-commands.**  The phases are `scoter pull seed`, `analyze`, `changed` and `approve`, all in `main_pull.py`, with a fixed command line that no setting can change.  A new library function lets one sub-command run another the way `scoter.py` does: the same interpreter command, the SUC passed through to a fresh private temporary file and removed afterwards, the same exit codes.  It hands on the SUC the parent was given rather than building a new one, so a porcelain and its phases always agree on where the state directory and the store are.
+* **A. Sub-sub-commands.**  The phases are `scoter pull-project-config seed`, `analyze`, `changed` and `approve`, all in `main_pull_project_config.py`, with a fixed command line that no setting can change.  A new library function lets one sub-command run another the way `scoter.py` does: the same interpreter command, the SUC passed through to a fresh private temporary file and removed afterwards, the same exit codes.  It hands on the SUC the parent was given rather than building a new one, so a porcelain and its phases always agree on where the state directory and the store are.
 * **B. Setup commands.**  Each phase is a `pull: runs:` command in the setup, like the reviewer, which the porcelain runs with the SUC.  It's simpler to wire, and anyone could swap a phase.
 
 **Decided:** A.  The phases are where the boundary is enforced: seeding's defensive reads, the binding of approval to an analysis, and the refusal checks.  Under B a setup could replace any of them, guarded or not, and the "a replaced reviewer can't skip a phase" argument above would no longer hold.  Only the reviewer, which decides *whether* to approve and never *what*, is a setup command.  `pull`, `lock` and `review` are in the found scope, with every phase of a command in the same one.
 
-**In the code:** [`main_pull.py`](../../py/src/dist_bin/main_pull.py) is the porcelain and the four phases (`seed [--from project|unlocked|locked] [--ref REF | --working-tree]`, `analyze`, `changed`, `approve [--name NAME]`), each printing JSON.  [`subcommand.py`](../../py/src/dist_bin/surf_scoter_lib/subcommand.py) runs one sub-command from another, handing on the parent's SUC through a private temporary file; the porcelains ([`pull/porcelain.py`](../../py/src/dist_bin/surf_scoter_lib/pull/porcelain.py), and `lock` and `review` in [`pull/lifecycle.py`](../../py/src/dist_bin/surf_scoter_lib/pull/lifecycle.py)) run the phases with it.  `scoter pull` refuses up front while the configuration is unlocked.
+**In the code:** [`main_pull_project_config.py`](../../py/src/dist_bin/main_pull_project_config.py) is the porcelain and the four phases (`seed [--from project|unlocked|locked] [--ref REF | --working-tree]`, `analyze`, `changed`, `approve [--name NAME]`), each printing JSON.  [`subcommand.py`](../../py/src/dist_bin/surf_scoter_lib/subcommand.py) runs one sub-command from another, handing on the parent's SUC through a private temporary file; the porcelains ([`pull/porcelain.py`](../../py/src/dist_bin/surf_scoter_lib/pull/porcelain.py), and `lock` and `review` in [`pull/lifecycle.py`](../../py/src/dist_bin/surf_scoter_lib/pull/lifecycle.py)) run the phases with it.  `scoter pull-project-config` refuses up front while the configuration is unlocked.
 
 ### Seeding
 
@@ -274,7 +274,7 @@ Seeding reads the source, which is the project, or the unlocked copy for `scoter
 
 **No change, no review.**  When the snapshot's id equals the base (the last pulled snapshot) exactly, byte for byte, and the setup's checks are unchanged, there's nothing to pull and the pull stops.  This never matches on meaning ([VER-1](../security/verification-attack-vectors.md#ver-1-the-dockerfile-meaning-match-can-be-fooled)).
 
-**Lifetime.**  The working directory lasts as long as `scoter pull`, and is removed however it ends, including errors and Ctrl-C.  `--keep-working-dir` keeps it, for debugging, and says where it is.  `scoter cleanup` removes any left by a crash.
+**Lifetime.**  The working directory lasts as long as `scoter pull-project-config`, and is removed however it ends, including errors and Ctrl-C.  `--keep-working-dir` keeps it, for debugging, and says where it is.  `scoter cleanup` removes any left by a crash.
 
 **In the code:** [`pull/seed.py`](../../py/src/dist_bin/surf_scoter_lib/pull/seed.py).  The source is read by `snapshot_source` (the working tree), `vcs_files.snapshot_commit` (a commit, through `snapshot_bytes`), [`pull/unlocked.py`](../../py/src/dist_bin/surf_scoter_lib/pull/unlocked.py) (the unlocked copy, for `lock`) or `snapshot.from_store` (the configuration in use, for `review`); `select_build` keeps the build's files.  [`pull/workdir.py`](../../py/src/dist_bin/surf_scoter_lib/pull/workdir.py) keeps the working directories and their records, and the SUC fingerprint ([VER-29](#ver-29-skipping-seeding)).  Seeding's tool configuration rule (step 4) has no `pull-files` checks to read yet: only the build's files are copied, so tool configuration outside the container directories never reaches the working directory, and the setup's `project-files` checks flag what's inside them.
 
@@ -301,7 +301,7 @@ The analysis turns the report into recommendations: with `--working-tree`, commi
 **No report of where a change came from.**  The report says only whether a file is committed, not who wrote it.  A hint such as "this change was fetched from the project clone" would make an agent's edit to its own `.surf-scoter.d` stand out ([FILE-5](../security/files-attack-vectors.md#file-5-changes-brought-back-to-the-project)), but nothing depends on it: the review shows every change since the base in full, and treats it as the project's, whoever wrote it.  Asking each VCS for its history adds a handler action per VCS for a best-effort signal, so the report leaves it out.  Two ways to get the signal back later, neither through the VCS report:
 
 * compare file contents at the boundary: record the `.surf-scoter.d` hashes a run gives the clone, snapshot the clone's at `scoter kill --fetch` (defensively, never running a VCS in it), and flag a seeded file whose content matches one the container changed;
-* flag it at fetch time, when `scoter fetch` is designed: report whether the fetched change touches `.surf-scoter.d`, as FILE-5 already suggests.
+* ~~flag it at fetch time, when `scoter fetch` is designed: report whether the fetched change touches `.surf-scoter.d`, as FILE-5 already suggests.~~  Done: `scoter fetch BRANCH` lists a fetched branch's changes under `.surf-scoter.d` (it's in `verification: value-lists: fetch-review-paths`), with the other files that need a closer look ([FILE-5](../security/files-attack-vectors.md#file-5-changes-brought-back-to-the-project)).  It's through the VCS's `changed-files` action, run on your repository, which reads the fetched commits: still not where the change came from.
 
 **In the code:** three actions, not two: `list-files` resolves the ref once and lists the files under a directory at that commit, with each one's kind, id and size; `show-file` takes that commit id, never a ref, so every file comes from one commit; `file-status` is as above.  [`vcs_files.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_files.py) runs them, with a size limit, a timer, a schema check and the name and path checks; [`vcs_git_files.py`](../../py/src/dist_bin/vcs_git_files.py) is Git's handler.  It never reports `ignored`, which would need the working tree's ignore files.
 
@@ -342,14 +342,14 @@ The report has a size limit, and a limit on its number of entries.
 
 The default reviewer is an explorer in the terminal.
 
-* Both standard input and standard output must be terminals (`argutil`), or it fails.  There's no `--yes`, and pressing Enter denies.  This keeps automation from reviewing; it isn't a boundary, as a program such as `script` can provide a terminal.  Automation provides its own files, which a person vets with `scoter pull` outside the automation.
+* Both standard input and standard output must be terminals (`argutil`), or it fails.  There's no `--yes`, and pressing Enter denies.  This keeps automation from reviewing; it isn't a boundary, as a program such as `script` can provide a terminal.  Automation provides its own files, which a person vets with `scoter pull-project-config` outside the automation.
 * It's a tree: the root summary, then a container, then a file, then the file's contents.  The developer moves down or back up.  It's a numbered menu to start with, as `curses` isn't available on Windows; a fuller interface can follow on the same report.
 * File contents are shown through `review.file_lines` and `review.visible`: lines split on `\n` only, and control and non-ASCII characters shown escaped.  Never raw bytes, and never through `less -R`.
 * Everything the build reads can be reached in the tree ([VER-3](../security/verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts)).  New and changed files are shown in full.  Opaque files (over the size limit, or not UTF-8) are refused unless `--allow-opaque PATH` names each one.  The dev container's parsed values (`user`, `mounts`, `broker-bin`, the sshd settings, and the project file's container settings) have their own node.
 * **No merge.**  The working directory starts from the source's version, and the developer's current configuration is shown as a difference to apply again by hand.  A merge that succeeds can join a project change and a developer's edit into a result neither of them wrote or reviewed, so the tools never write a combined result.  A structured merge of the project file alone, item by item as in [step 17](projects-v1.md#17-add-diff-verify-to-main_verifypy-script), is a later improvement if this proves tedious; it would be sensitive code that has to agree with the generator's reading (the [VER-1](../security/verification-attack-vectors.md#ver-1-the-dockerfile-meaning-match-can-be-fooled) lesson).
-* The developer can edit the working directory, in their editor or IDE.  The reviewer re-analyzes as [VER-28](#ver-28-approving-something-other-than-what-was-shown) describes: it checks for changes with `scoter pull changed`, runs `analyze` again, compares the new report with the last by finding id, and carries its marks over.
+* The developer can edit the working directory, in their editor or IDE.  The reviewer re-analyzes as [VER-28](#ver-28-approving-something-other-than-what-was-shown) describes: it checks for changes with `scoter pull-project-config changed`, runs `analyze` again, compares the new report with the last by finding id, and carries its marks over.
 * At approval, it lists the new and flagged files the developer never opened.  This is a nudge against approving without reading, not a block.
-* **The reviewer's contract.**  `scoter pull` runs `pull: runs: reviewer` with its own SUC (`{x:universal}`), the working directory's id (`{x:workdir}`) and a session file (`{x:session}`, `surf-scoter-pull-session-1`).  The session file holds the pull's options (`allow-opaque`, and `known-findings`, the ids an earlier review showed); the reviewer replaces it with its decision: `approve` with the analysis id on screen, or `deny`.  The decision is a request: `approve` checks the working directory against that analysis, and every check, again.
+* **The reviewer's contract.**  `scoter pull-project-config` runs `pull: runs: reviewer` with its own SUC (`{x:universal}`), the working directory's id (`{x:workdir}`) and a session file (`{x:session}`, `surf-scoter-pull-session-1`).  The session file holds the pull's options (`allow-opaque`, and `known-findings`, the ids an earlier review showed); the reviewer replaces it with its decision: `approve` with the analysis id on screen, or `deny`.  The decision is a request: `approve` checks the working directory against that analysis, and every check, again.
 
 **In the code:** [`pull_reviewer.py`](../../py/src/dist_bin/pull_reviewer.py) over [`pull/reviewer.py`](../../py/src/dist_bin/surf_scoter_lib/pull/reviewer.py): a numbered menu over the report, with `compare` by finding id.  `pull: runs: reviewer` is in the `pull` section of [`setup.yaml`](../../dist-files/setup.yaml), guarded.
 
@@ -362,11 +362,11 @@ The default reviewer is an explorer in the terminal.
 * **The link** is recorded in the store's index, by environment id, never in the project.  Only `scoter`'s own commands (approval, `switch`, `lock` and `unlock`) change it, never a setting, an environment variable or the project, so a project can't point a run at files it controls, even through `SURF_SCOTER_HOME` and direnv ([settings](../security/settings.md#where-settings-come-from)).  It points at the configuration in use, and holds the base snapshot id, the provenance and when it was last reviewed.
 * `scoter switch NAME` switches a project to another of its locked configurations, to try a different one.  It runs the checks.  It never takes a path, so the link can only point at the store or the unlocked copy.
 
-**In the code:** [`pull/approve.py`](../../py/src/dist_bin/surf_scoter_lib/pull/approve.py).  What happens to the configuration it replaces depends on where the working directory was seeded from: from the project, it's kept as `NAME.previous` (the one that had that name is retired), and the base, the provenance and the review timers are reset; from the unlocked copy (`scoter lock`), the configuration unlocked from is retired, and the timers carry on; from the configuration in use (`scoter review`), it's retired, and the timers reset.  The new one takes the name given, or the replaced one's, or `default`.  Pull and review approvals record the analysis's finding ids in the link, for the next review.
+**In the code:** [`pull/approve.py`](../../py/src/dist_bin/surf_scoter_lib/pull/approve.py).  What happens to the configuration it replaces depends on where the working directory was seeded from: from the project, it's kept as `NAME.previous` (the one that had that name is retired), and the base, the provenance and the review timers are reset; from the unlocked copy (`scoter lock`), the configuration unlocked from is retired, and the timers carry on, unless `--name` gives the new one another name, which keeps the one unlocked from beside it (so a lock under a new name copies a configuration); from the configuration in use (`scoter review`), it's retired, and the timers reset.  The new one takes the name given, or the replaced one's, or `default`.  Pull and review approvals record the analysis's finding ids in the link, for the next review.
 
 ### The host file
 
-The host file (`host.json`) is kept beside each configuration's files, never among them.  The working directory and the unlocked copy each hold a `files/` tree, a copy of the source's `.surf-scoter.d` with nothing added, with the host file next to it; the store keeps a configuration's snapshot and its host file side by side in its record ([VER-42](#ver-42-the-host-file-shares-a-name-with-the-projects-files)).  It holds each host command's handshake name, absolute path, the identity of its real target, an optional hash, the frozen `${section:key}` values, and where each path came from: `resolved` by the tools, or written by the developer (`user`).  The project file keeps `program` as a name, so it stays portable, and `scoter push` never sends the host file (VER-16).
+The host file (`host.json`) is kept beside each configuration's files, never among them.  The working directory and the unlocked copy each hold a `files/` tree, a copy of the source's `.surf-scoter.d` with nothing added, with the host file next to it; the store keeps a configuration's snapshot and its host file side by side in its record ([VER-42](#ver-42-the-host-file-shares-a-name-with-the-projects-files)).  It holds each host command's handshake name, absolute path, the identity of its real target, an optional hash, the frozen `${section:key}` values, and where each path came from: `resolved` by the tools, or written by the developer (`user`).  The project file keeps `program` as a name, so it stays portable, and `scoter write-project-config` never sends the host file (VER-16).
 
 `scoter run` uses only the host file's paths.  A missing or changed executable stops the run; it never falls back to the `PATH`.  That's what closes BRIDGE-11.  [BRIDGE-13](../security/host-bridge-attack-vectors.md#bridge-13-an-accepted-program-can-change-after-the-review) is unchanged.
 
@@ -379,7 +379,7 @@ The host file is part of the configuration, so it moves with it when the develop
 
 ### The settings file
 
-The settings file (`settings.yaml`) is your own settings for one configuration's dev environment.  It sits beside the configuration's files and host file, as the host file does, and for the same reasons ([VER-42](#ver-42-the-host-file-shares-a-name-with-the-projects-files)): the working directory and the unlocked copy each have it at their top, beside `files/`, and the store keeps its text in the configuration's record.  A `settings.yaml` the project ships is an ordinary file under `files/`, which nothing reads as settings, and `scoter push` never sends it.  It's optional: a configuration without one runs your setup's variants as they are.
+The settings file (`settings.yaml`) is your own settings for one configuration's dev environment.  It sits beside the configuration's files and host file, as the host file does, and for the same reasons ([VER-42](#ver-42-the-host-file-shares-a-name-with-the-projects-files)): the working directory and the unlocked copy each have it at their top, beside `files/`, and the store keeps its text in the configuration's record.  A `settings.yaml` the project ships is an ordinary file under `files/`, which nothing reads as settings, and `scoter write-project-config` never sends it.  It's optional: a configuration without one runs your setup's variants as they are.
 
 ```yaml
 roles:                      # the variant for a role, in place of `dev-env: role-variants`'
@@ -434,8 +434,8 @@ Strict checks on the developer's own files get in the way of the people who writ
 * The unlocked copy must be owned by the developer, with nothing in it writable by group or other, checked on every run with `O_NOFOLLOW` and `fstat`.  Not the store's exact `0600` and `0700`, as editors create `0644` files.  It's never mounted, and runs build from a staged copy of it, never from the directory itself.  The container directory rules apply: links and special files are refused, and secret-looking names warn.  On Windows, [VER-8](../security/verification-attack-vectors.md#ver-8-the-store-itself)'s note about the profile's access control lists applies.
 * Keeping the files in a dotfiles repository means keeping the unlocked copy there, and taking changes from it with `scoter lock`.  Pulling a dotfiles repository others write to brings their changes, which the next `scoter lock` reviews.
 * `scoter run` then runs from the unlocked copy, warning before each run.  It still runs the refusal checks on the files as they are.  Commands that are new or changed are resolved as the run starts, through the [path checks](projects-v1.md#checks), and listed.  BRIDGE-11 is knowingly open while unlocked.
-* `scoter push` refuses: only reviewed content goes to the project.
-* `scoter pull` asks the developer to lock first, so a pull never drops their edits.
+* `scoter write-project-config` refuses: only reviewed content goes to the project.
+* `scoter pull-project-config` asks the developer to lock first, so a pull never drops their edits.
 * `scoter unlock` refuses when the unlocked directory already holds files, rather than overwriting someone's edits (VER-36).
 
 **`scoter lock`** moves it back:
@@ -450,7 +450,7 @@ Strict checks on the developer's own files get in the way of the people who writ
 * It points the link back at that configuration, then removes the unlocked copy the same way `scoter lock` does: only after the link is written, never following links, and renamed with `--keep DIR` instead (VER-38).  As with `lock`, a removal or rename that fails doesn't undo the revert.
 * The [review timers](#ver-20-trust-doesnt-expire) carry on from where they were; an unlock and a revert are neither a review nor a change.
 * An environment started from the unlocked copy keeps running, as it was built from a staged copy; the next `scoter run` uses the locked configuration.
-* If that configuration is gone from the store anyway (removed by hand, say), it refuses, and says to `scoter lock` the edits or `scoter pull` again.
+* If that configuration is gone from the store anyway (removed by hand, say), it refuses, and says to `scoter lock` the edits or `scoter pull-project-config` again.
 
 Locking and unlocking repoint the link, as `scoter switch` does.  A project author's loop is then: unlock, edit and run, then lock (or `lock --revert` to drop the experiment), push.
 
@@ -529,7 +529,7 @@ A review of the design above.  The IDs continue from the new risks.
 
 **Decided:** accepted; it can't be avoided.  Under user-owned files, approving is no stronger than the developer writing their own directory, which they can always do, and no barrier stops a determined developer from scripting around the review.  The boundary is that nothing from the project can start an approval: `approve` takes only ids that `seed` registered, and the analysis id the developer was shown.
 
-What's left is a warning, not a control.  The user documentation for `scoter pull`, `scoter lock` and `scoter review`, and the `approve` command's own help, say plainly what skipping the review gives up: whatever the project's files allow (host commands, egress rules, the dev container and its build) runs with nobody having looked at it, and every other protection on this page assumes someone did.
+What's left is a warning, not a control.  The user documentation for `scoter pull-project-config`, `scoter lock` and `scoter review`, and the `approve` command's own help, say plainly what skipping the review gives up: whatever the project's files allow (host commands, egress rules, the dev container and its build) runs with nobody having looked at it, and every other protection on this page assumes someone did.
 
 ### VER-28: approving something other than what was shown
 
@@ -539,9 +539,9 @@ What's left is a warning, not a control.  The user documentation for `scoter pul
 
 **The re-analysis loop:**
 
-1. **Notice the change.**  A plumbing command, `scoter pull changed WORKDIR-ID ANALYSIS-ID`, snapshots the working directory and lists the paths added, removed or changed since that analysis's snapshot, without analyzing.  An empty list means the analysis still holds.  It's cheap enough to call often, and it's the only place file changes are worked out.
+1. **Notice the change.**  A plumbing command, `scoter pull-project-config changed WORKDIR-ID ANALYSIS-ID`, snapshots the working directory and lists the paths added, removed or changed since that analysis's snapshot, without analyzing.  An empty list means the analysis still holds.  It's cheap enough to call often, and it's the only place file changes are worked out.
 2. **Analyze again** with a plain `analyze`, which knows nothing of the last analysis.
-3. **Compare the findings**, in the reviewer.  Both reports carry finding ids, so the comparison is a matter of sets: a finding of the new report is `new` or `same`, and an id missing from it is `resolved`.  It compares findings only, never file contents: the files are expected to differ, as that's why the analysis ran again, and step 1 already said which ones.  Each reviewer does this itself, for now.  If that makes reviewers too big, or replacements start disagreeing, a separate plumbing command (`scoter pull compare`) can take it over; it doesn't belong in `analyze`, which stays stateless, or in `changed`, which only checks files.
+3. **Compare the findings**, in the reviewer.  Both reports carry finding ids, so the comparison is a matter of sets: a finding of the new report is `new` or `same`, and an id missing from it is `resolved`.  It compares findings only, never file contents: the files are expected to differ, as that's why the analysis ran again, and step 1 already said which ones.  Each reviewer does this itself, for now.  If that makes reviewers too big, or replacements start disagreeing, a separate plumbing command (`scoter pull-project-config compare`) can take it over; it doesn't belong in `analyze`, which stays stateless, or in `changed`, which only checks files.
 4. **Carry the state over by finding id.**  The reviewer keeps which findings the developer has seen, by id, and which files they opened, by path.  After the comparison:
     * a `new` finding is marked for the developer's attention;
     * a `same` finding keeps whatever the developer did with it;
@@ -551,7 +551,7 @@ What's left is a warning, not a control.  The user documentation for `scoter pul
 
 **Options for noticing the change:**
 
-* **A.** Check before each prompt and before approval, with `scoter pull changed`.
+* **A.** Check before each prompt and before approval, with `scoter pull-project-config changed`.
 * **B.** Watch the working directory for changes (inotify and its kin), and re-analyze as they happen.
 * **C.** Re-analyze only when the developer asks.
 
@@ -624,7 +624,7 @@ An id means nothing on its own: `scoter` finds the working directory, its proven
 * **A.** Refuse it inside the clone, the state directories, the store and any project or repository, the same check the setup already applies to `verified-dir`.
 * **B.** As A, but allow it inside a repository as a guarded setting, for an author who wants to edit inside the project.
 
-**Decided:** A.  An author working in the project uses `scoter lock` from the unlocked copy and `scoter push`, and it keeps the project's files from ever being run as they are.
+**Decided:** A.  An author working in the project uses `scoter lock` from the unlocked copy and `scoter write-project-config`, and it keeps the project's files from ever being run as they are.
 
 ### VER-38: removing the unlocked copy
 
@@ -703,7 +703,7 @@ Some developers won't use the project's files: the project ships none (it isn't 
 1. `scoter unlock --from-template NAME` writes the template into the unlocked directory.
 2. The developer edits it and tries it with `scoter run`, with the usual warnings for an unlocked configuration.
 3. `scoter lock` reviews it and stores it, like any unlocked copy.
-4. `scoter push`, for a developer who owns the project, offers it to the project: creating its `.surf-scoter.d` when there's none ([VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd)), or as any push otherwise ([VER-15](#ver-15-the-push-writes-into-the-project-tree)).  A developer who doesn't own it stops at step 3.
+4. `scoter write-project-config`, for a developer who owns the project, offers it to the project: creating its `.surf-scoter.d` when there's none ([VER-39](#ver-39-the-first-push-creates-the-projects-surf-scoterd)), or as any push otherwise ([VER-15](#ver-15-the-push-writes-into-the-project-tree)).  A developer who doesn't own it stops at step 3.
 
 **`scoter unlock --from-template NAME`:**
 
@@ -716,20 +716,20 @@ Some developers won't use the project's files: the project ships none (it isn't 
 **`scoter init [NAME]`** is the same action made friendly for new users, close to an alias of `scoter unlock --from-template NAME`, with two differences:
 
 * **It refuses, before doing any work, when the project directory holds a `.surf-scoter.d` of any kind:** a directory, even empty, a file, or a symlink, even a broken one (checked with `lstat`).  A new user in a project that already supplies files should pull them, not replace them without knowing they're there; `scoter unlock --from-template` is there for a developer who means to.
-* **It finishes with instructions**: where the files are, and the next steps: edit and `scoter run`, `scoter lock` to review and store, `scoter push` to add the configuration to the project, or `scoter lock --revert` to give up.
+* **It finishes with instructions**: where the files are, and the next steps: edit and `scoter run`, `scoter lock` to review and store, `scoter write-project-config` to add the configuration to the project, or `scoter lock --revert` to give up.
 
-`NAME` defaults to `pull: values: default-template` (`default`).  Unlike the acceptance flow's `init`, [`main_init.py`](../../py/src/dist_bin/main_init.py) never writes into the project; only `scoter push` does.
+`NAME` defaults to `pull: values: default-template` (`default`).  Unlike the acceptance flow's `init`, [`main_init.py`](../../py/src/dist_bin/main_init.py) never writes into the project; only `scoter write-project-config` does.
 
 **Why it matters for security:** the easy answer is to start the developer's configuration straight from a distribution template, without a review.  That brings [VER-9](../security/verification-attack-vectors.md#ver-9-trusted-containers) back: the template is trusted rather than reviewed, and whoever can change the distribution's templates changes every configuration made from them.  Here the template reaches a run only through `scoter lock`'s seeding, analysis, review and approval, so VER-9 stays closed, and [VER-7](#ver-7-templates-from-a-distribution-inside-the-project) stays Low.
 
 **Options considered:**
 
 * **A. Unlock from a template**, as above.
-* **B. Seed from the template.**  Let `scoter pull seed` take a template as its source, alongside the project and the unlocked copy.  The review is the same as A's, without an unlocked step, but `seed` gains a third kind of source.
+* **B. Seed from the template.**  Let `scoter pull-project-config seed` take a template as its source, alongside the project and the unlocked copy.  The review is the same as A's, without an unlocked step, but `seed` gains a third kind of source.
 * **C. Seed from any directory the developer names.**  As B, for a directory outside the project (a dotfiles repository, a team's shared configurations).  The most flexible, and the most to check: the directory gets [VER-37](#ver-37-the-unlocked-directory-setting)'s location rules, and the reviewer can't tell how trustworthy it is.
 * **D. Trust the template without a review.**  The simplest, and VER-9 again.
 
-**Decided:** A, with `scoter init` as its friendly form.  It reuses `unlock`, `lock` and `push`, and opens nothing new.  C may follow if teams want to share configurations outside a project.  Telling the developer when the distribution's template changes, as VER-21 does for projects, is a later improvement.
+**Decided:** A, with `scoter init` as its friendly form.  It reuses `unlock`, `lock` and `write-project-config`, and opens nothing new.  C may follow if teams want to share configurations outside a project.  Telling the developer when the distribution's template changes, as VER-21 does for projects, is a later improvement.
 
 
 **In the code:** the distribution's [`templates/`](../../dist-files/templates/) (`default`: a project file, and a `dev-container` whose parent is the distribution's `dev-env`), named by `pull: paths: templates-dir`, guarded.  The template assumes `vcs: git` and the default image prefix, which the developer edits while unlocked.
@@ -753,7 +753,7 @@ Acceptances, carried acceptances, exemptions and expiry are gone, with `scoter v
 
 For contributor analysis: each copy of a project's configuration files, where it's made, and where it goes, command by command.  `STATE` is `${scoter:state-dir}`, `STORE` is `${verification:paths:store}`, `UNLOCKED` is `${pull:paths:unlocked-dir}`, and `PROJECT` the project directory.  Everything under `STATE`, `STORE` and `UNLOCKED` is private to the developer, and none of it is ever mounted into a container.
 
-* **`scoter pull`** (and `scoter pull seed`):
+* **`scoter pull-project-config`** (and `scoter pull-project-config seed`):
     1. `PROJECT/.surf-scoter.d` is read, never parsed: through the VCS's committed objects (the default), or from the working tree (`--working-tree`), into a whole snapshot in memory, within the limits.
     2. That snapshot is written to `STATE/pull/TMP/staged/`, where the generator reads it (`--config-dir`) to find what the build uses; the directory is removed.
     3. The build's files go to the working directory, `STATE/pull/work/ID/files/`, with the host file beside them, `STATE/pull/work/ID/host.json`, and the settings file, if the configuration in use has one (`settings.yaml`); their blobs to `STORE/blobs/`.  The provenance goes to `STATE/pull/records/ID/provenance.json`.
@@ -765,7 +765,7 @@ For contributor analysis: each copy of a project's configuration files, where it
 * **`scoter lock`:** a pull seeded from `UNLOCKED/ENV-ID` (`--from unlocked`) instead of the project, as above, ending in `STORE`; then `UNLOCKED/ENV-ID` is removed, or renamed to `--keep DIR`.  `--revert` stores nothing, and removes or renames it the same way.
 * **`scoter review`:** a pull seeded from `STORE` (`--from locked`), ending in `STORE`.
 * **`scoter switch`:** the named configuration is restored to `STATE/pull/TMP/` for the checks, then the link is changed.
-* **`scoter push`:** the configuration in use is read from `STORE`'s blobs, compared with `PROJECT/.surf-scoter.d` read as a source, and written into it file by file; or, on the first push, into `PROJECT/.surf-scoter-push-XXXX/`, renamed to `PROJECT/.surf-scoter.d`.  The host file is never written.
+* **`scoter write-project-config`:** the configuration in use is read from `STORE`'s blobs, compared with `PROJECT/.surf-scoter.d` read as a source, and written into it file by file; or, on the first push, into `PROJECT/.surf-scoter-push-XXXX/`, renamed to `PROJECT/.surf-scoter.d`.  The host file is never written.
 
 
 ## Summary
@@ -775,8 +775,8 @@ VER-3, VER-10, VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 are dealt with 
 | ID | Risk | Severity | Decision | Other options | Where |
 | --- | --- | --- | --- | --- | --- |
 | VER-7 | Templates from a distribution in the project | Low | Refuse that template directory | Rely on the pull's review | `pull/lifecycle.py` |
-| VER-15 | The push writes into the project tree | High | Approve a patch (or `--yes`), then write with `openat`, checking each file's hash | A patch only; sibling and rename | `pull/push.py` |
-| VER-16 | The push leaks host details | Medium | Portable files only; scan as a backstop | `push-exclude` | `pull/push.py` |
+| VER-15 | The push writes into the project tree | High | Approve a patch (or `--yes`), then write with `openat`, checking each file's hash | A patch only; sibling and rename | `pull/write_project_config.py` |
+| VER-16 | The push leaks host details | Medium | Portable files only; scan as a backstop | `push-exclude` | `pull/write_project_config.py` |
 | VER-20 | Trust doesn't expire | Low | Expiry, warning and notice timers, chosen by the setup; the notice only by default | A single reminder or refusal; no expiry | `run_config.py`, `setup.yaml` |
 | VER-21 | Pulls that never happen | Low | One line on each run | Louder on removals | `run_config.py` |
 | VER-22 | Checks on every run stop a run | Low | Refuse, with how to override | Warn until the next pull | `run_config.py` |
@@ -796,7 +796,7 @@ VER-3, VER-10, VER-12, VER-13, VER-14, VER-17, VER-18 and VER-19 are dealt with 
 | VER-36 | A stale unlocked copy | Medium | `unlock` refuses a non-empty directory; runs warn | Refuse only | `pull/lifecycle.py`, `run_config.py` |
 | VER-37 | The unlocked directory setting | High | Refused in container-writable places and repositories | Guarded inside a repository | `pull/unlocked.py`, `setup.yaml` |
 | VER-38 | Removing the unlocked copy | Medium | Remove after storing, without following links; `--keep DIR` renames; a failure doesn't fail the lock | Always back up; leave it | `pull/lifecycle.py` |
-| VER-39 | The first push creates the project's `.surf-scoter.d` | Medium | Create only when nothing's there; build beside it and rename | Write with `openat`; a patch | `pull/push.py` |
+| VER-39 | The first push creates the project's `.surf-scoter.d` | Medium | Create only when nothing's there; build beside it and rename | Write with `openat`; a patch | `pull/write_project_config.py` |
 | VER-40 | Removing a configuration in use | Medium | Remove only when no running environment uses it | Refuse while running; keep until pruned | `configs.py`, `run_config.py` |
 | VER-41 | Reviews of nothing new train rubber-stamping | Medium | Lead with what changed around it; fold the rest | Confirm each rule; show everything | `pull/reviewer.py` |
 | VER-42 | The host file shares a name with the project's files | Medium | Keep the host file beside a `files/` tree, never in it | Reserve the name; a name a project can't produce | `pull/workdir.py`, `pull/unlocked.py`, `run_config.py` |

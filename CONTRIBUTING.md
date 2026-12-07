@@ -74,7 +74,7 @@ alias scoter='~/.local/share/surf-scoter-linked/scoter '
 scoter help
 ```
 
-If the number of files in the [`py/src/dist_bin`](py/src/dist_bin/) directory changes, you'll need to rerun `linked-install.sh` to adjust the file links.
+If the number of files in the [`py/src/dist_bin`](py/src/dist_bin/) directory changes, you'll need to rerun `linked-install.sh` to adjust the file links.  The containers ([`containers`](containers/)), and the compose variants, features and templates ([`dist-files/defaults`](dist-files/defaults/) and [`dist-files/templates`](dist-files/templates/)), are copies, not links: the tools never read them from inside a project, and this checkout is the project when Surf Scoter runs on itself.  Rerun `linked-install.sh -f` after changing them.
 
 ### It's Risky
 
@@ -140,3 +140,10 @@ New releases must pass these gates:
 * Changelog updated.
 * Changes merged into the `main` branch.
 * **All builds pass.** All builds pass.  Includes lint and tests.
+
+Then, to release:
+
+1. Create and push into Github a tag off of the `main` branch in the format `vMAJOR.MINOR.PATCH`, with the version number matching the contents of the [`version.txt`](version.txt) file.
+2. Run the `release` workflow off the newly minted tag.  This will construct a draft release for review.
+3. Have stake-holder signoff on the release.
+4. Mark the release as ready.

@@ -18,7 +18,7 @@ Beyond the [network's](network-attack-vectors.md#attacker-goals), code in the de
 
 | Input | Controlled by | Handled in |
 | --- | --- | --- |
-| Egress rules, and the secrets each names | Your configuration (the project's suggestion, reviewed at `scoter pull`) | [`gateway_seekrit.py`](../../py/src/dist_bin/gateway_seekrit.py) turns them into seekrit-proxy's configuration |
+| Egress rules, and the secrets each names | Your configuration (the project's suggestion, reviewed at `scoter pull-project-config`) | [`gateway_seekrit.py`](../../py/src/dist_bin/gateway_seekrit.py) turns them into seekrit-proxy's configuration |
 | `CONNECT` and plain HTTP requests: hosts, ports, methods, paths, headers, bodies, placeholders | Code in the dev container | seekrit-proxy, with [Surf Scoter's patches](../../containers/network-gateway-seekrit/patches/) |
 | Responses from read hosts | The upstream servers | seekrit-proxy's response redaction |
 | DNS answers for allowed hosts | Whoever runs those domains' DNS | seekrit-proxy's egress gate, [`egress.nft`](../../containers/firewall-router/egress.nft) |

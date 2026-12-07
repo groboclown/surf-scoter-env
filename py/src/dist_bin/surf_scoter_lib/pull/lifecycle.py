@@ -94,7 +94,7 @@ def unlock(
             raise unlocked.UnlockedErr(f"Your configuration is already unlocked, in {root}.")
         if template is None and (link is None or link.in_use is None):
             raise unlocked.UnlockedErr(
-                "There's no configuration to unlock: `scoter pull` makes one from the project's "
+                "There's no configuration to unlock: `scoter pull-project-config` makes one from the project's "
                 "files, or `scoter unlock --from-template NAME` starts one."
             )
         if unlocked.holds_files(root):
@@ -219,7 +219,7 @@ def revert(
     if from_id is not None and before is None:
         say(
             f"The configuration you unlocked ({from_id}) isn't in the store any more: `scoter lock` "
-            "your edits, or `scoter pull` again."
+            "your edits, or `scoter pull-project-config` again."
         )
         return 1
     try:
@@ -273,7 +273,7 @@ def switch(
     ctx = context(config)
     link = ctx.link()
     if link is None:
-        raise unlocked.UnlockedErr("This project has no configurations: `scoter pull` makes one.")
+        raise unlocked.UnlockedErr("This project has no configurations: `scoter pull-project-config` makes one.")
     if link.unlocked is not None:
         raise unlocked.UnlockedErr("Your configuration is unlocked: `scoter lock` or `scoter lock --revert` first.")
     chosen = configs.find_config(ctx.verified, link, name)
@@ -306,7 +306,7 @@ def review_in_use(
         say(
             "An unlocked configuration is reviewed by `scoter lock`."
             if link is not None and link.unlocked is not None
-            else "This project has no configuration to review: `scoter pull` makes one."
+            else "This project has no configuration to review: `scoter pull-project-config` makes one."
         )
         return 1
     options.source = seed.FROM_LOCKED
@@ -328,7 +328,7 @@ def init(config: UserConfig, name: str | None = None, *, say: Callable[[str], No
     files_dir = Path(ctx.project_dir) / files_name
     if os.path.lexists(files_dir):
         say(
-            f"This project already has {files_dir}.  `scoter pull` reviews its files and makes them "
+            f"This project already has {files_dir}.  `scoter pull-project-config` reviews its files and makes them "
             "your configuration; `scoter unlock --from-template NAME` replaces them with a template, "
             "if that's what you mean."
         )
@@ -340,6 +340,6 @@ def init(config: UserConfig, name: str | None = None, *, say: Callable[[str], No
     say("Next:")
     say(f"  * Edit the files in {files}, and try them with `scoter run`; it warns that they're unreviewed.")
     say("  * `scoter lock` reviews them, and stores them as your configuration.")
-    say("  * `scoter push` adds them to the project, if it's yours.")
+    say("  * `scoter write-project-config` adds them to the project, if it's yours.")
     say("  * `scoter lock --revert` gives up, and leaves the project as it was.")
     return 0

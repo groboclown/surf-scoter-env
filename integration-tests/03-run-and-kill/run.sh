@@ -82,12 +82,26 @@ host_git() {
     git -C "${IT_PROJECT}" -c user.name=it -c user.email=it@example.invalid "$@"
 }
 
+# origin_has_main: whether the clone's origin/main, in the container, is the
+# project's main, once the container's entrypoint has fetched the bundle.
+# `start_run` returns once the containers are running, which can be before
+# that fetch is done, so this waits for it, up to a minute.
+origin_has_main() {
+    tries=0
+    while [ "${tries}" -lt 12 ]; do
+        [ "$( in_clone rev-parse origin/main 2> /dev/null )" = "$( host_git rev-parse main )" ] && return 0
+        sleep 5
+        tries=$(( tries + 1 ))
+    done
+    return 1
+}
+
 it_say "user setup"
 scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
 
 it_say "pulling the project"
-it_approve pull
+it_approve pull-project-config
 
 it_say "starting the run (building the images; this can take a while)"
 start_run "${IT_SANDBOX}/run.log"
@@ -153,8 +167,7 @@ it_say "the clone's origin is the bundle, and the container fetched the project'
 [ -f "${setup}/project.bundle" ] || it_fail "there's no bundle in ${setup}"
 [ "$( git config --file "${clone}/.git/config" remote.origin.url )" = "/opt/surf-scoter-setup/project.bundle" ] \
     || it_fail "the clone's origin isn't the bundle"
-[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
-    || it_fail "the container's origin/main isn't the project's main"
+origin_has_main || it_fail "the container's origin/main isn't the project's main"
 
 it_say "the run crashes: its containers are left behind"
 kill -KILL -- "-${run_pid}" 2> /dev/null || kill -KILL "${run_pid}"
@@ -215,19 +228,43 @@ echo '* filter=trap' > "${clone}/.git/info/attributes"
 it_say "a new commit in the project, and a second run"
 host_git commit -q --allow-empty -m "After the first run"
 start_run "${IT_SANDBOX}/run2.log"
+origin_has_main || it_fail "the container didn't get the project's new commit from the bundle"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "something planted in the clone ran on the host"; }
-[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
-    || it_fail "the container didn't get the project's new commit from the bundle"
 
-it_say "the container's commits come back by fetching from the clone"
+it_say "scoter fetch brings the container's commits back from the clone, without its tags or a remote"
 in_clone -c user.name=it -c user.email=it@example.invalid switch -q -c from-container
-in_clone -c user.name=it -c user.email=it@example.invalid commit -q --allow-empty -m "From the container"
-host_git remote add scoter "${clone}"
-host_git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-host_git fetch -q --no-recurse-submodules scoter
+# A symlink out of the project, and a build file: the fetch points both out (FILE-5).
+"${tool}" exec "${host}" sh -c 'cd /project && ln -s /etc/passwd it-creds && printf "all:\n" > Makefile'
+in_clone add it-creds Makefile
+in_clone -c user.name=it -c user.email=it@example.invalid commit -q -m "From the container"
+in_clone tag main
+scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch.log" >&2; it_fail "scoter fetch failed"; }
 [ "$( host_git rev-parse scoter/from-container )" = "$( in_clone rev-parse from-container )" ] \
     || it_fail "the container's branch didn't come back"
+it_expect "${IT_SANDBOX}/fetch.log" "it-creds  (a symlink)"
+it_expect "${IT_SANDBOX}/fetch.log" "Makefile  (matches \`Makefile\`)"
+# The setup's Git instructions (`git-vcs: values: fetched-hint`), for the branch.
+it_expect "${IT_SANDBOX}/fetch.log" "git merge --no-commit --no-ff scoter/from-container"
+scoter fetch < /dev/null > "${IT_SANDBOX}/fetch-all.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch-all.log" >&2; it_fail "scoter fetch of every branch failed"; }
+[ "$( host_git rev-parse scoter/main )" = "$( in_clone rev-parse refs/heads/main )" ] \
+    || it_fail "the container's main didn't come back as scoter/main"
+[ -z "$( host_git tag -l main )" ] || it_fail "the clone's tag came back with its branches"
+host_git config --get-regexp '^remote\.scoter\.' && it_fail "the fetch made a remote"
+scoter fetch 'main:main' < /dev/null > "${IT_SANDBOX}/fetch-bad.log" 2>&1 && it_fail "a refspec was taken as a branch"
+it_expect "${IT_SANDBOX}/fetch-bad.log" "a branch name can only have"
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the clone ran something planted in it"; }
+
+it_say "scoter push gives the running container a new commit, without a restart or running Git in the clone on the host"
+host_git commit -q --allow-empty -m "While the second run is up"
+scoter push < /dev/null > "${IT_SANDBOX}/push.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "scoter push failed"; }
+it_expect "${IT_SANDBOX}/push.log" "Pushed."
+it_expect "${IT_SANDBOX}/push.log" "For Git, they're the clone's \`origin/BRANCH\` branches"
+[ "$( in_clone rev-parse origin/main )" = "$( host_git rev-parse main )" ] \
+    || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the container didn't get the pushed commit"; }
+[ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "pushing ran something planted in the clone"; }
 
 it_say "stopping the second run"
 # As the first: a background command of a non-interactive shell starts with
@@ -237,5 +274,14 @@ wait "${run_pid}" 2> /dev/null || true
 scoter kill < /dev/null > "${IT_SANDBOX}/kill2.log" 2>&1 || { cat "${IT_SANDBOX}/kill2.log" >&2; it_fail "kill failed"; }
 it_expect "${IT_SANDBOX}/kill2.log" "Stopped ${host}."
 [ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "stopping the run ran something planted in the clone"; }
+
+it_say "with no environment running, scoter fetch finds the kept clone through the configuration in use"
+expected="$( host_git rev-parse scoter/from-container )"
+host_git update-ref -d refs/remotes/scoter/from-container
+scoter fetch from-container < /dev/null > "${IT_SANDBOX}/fetch-stopped.log" 2>&1 \
+    || { cat "${IT_SANDBOX}/fetch-stopped.log" >&2; it_fail "scoter fetch failed with no environment running"; }
+[ "$( host_git rev-parse scoter/from-container )" = "${expected}" ] \
+    || it_fail "the kept clone's branch didn't come back"
+[ ! -e "${pwned}" ] || { cat "${pwned}" >&2; it_fail "fetching from the kept clone ran something planted in it"; }
 
 it_pass

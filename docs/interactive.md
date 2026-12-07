@@ -47,6 +47,14 @@ Everything else is a cmdlet from your setup.  The distribution's setup has these
 * `listen LOCAL_PORT ENV_PORT`: forward `LOCAL_PORT` on your computer to the dev container's `ENV_PORT`, as a background job.  It listens on `127.0.0.1` only.
 * `run [OPTION ...]`: run `scoter run` as a background job.  Stopping the job tears the environment down, as Ctrl-C does for `scoter run`.  The job has no terminal to ask at, so with `dev-env: values: policy-mode: prompt` (the default) a risky setting stops the run: give `--policy-mode warn` to run anyway, or `stop` to refuse.
 * `kill-env [OPTION ...]`: run `scoter kill`, to stop an environment left running.
+* `fs-put LOCAL_FILE CONTAINER_PATH`: copy a file from your computer into the dev container.
+* `fs-get CONTAINER_FILE LOCAL_PATH`: copy a file from the dev container to your computer.
+* `netlog-bg [OPTION ...]`: run `scoter netlog` as a background job.
+* `push [OPTION ...]`: run `scoter push`, to give the running dev environment your newer commits.
+* `fetch [BRANCH ...] [OPTION ...]`: run `scoter fetch`, to bring the dev environment's commits back for review, as `scoter/BRANCH`.
+* `git-put` and `git-fetch`: the same, with `--vcs git`, so they refuse a project that doesn't use Git.
+
+The commit commands are named from your computer's side, and none of them runs Git in the project clone on your computer: see [Push And Pull Commits](patterns-usage.md#push-and-pull-commits).
 
 ## Variables and Exit Codes
 
@@ -128,10 +136,10 @@ logs-cmdlet:
         mode: background
 ```
 
-And one that copies a file into the dev container, given its name and where it goes there (`put notes.txt /tmp/`):
+And one that copies a file into the dev container, given its name and where it goes there (`copy-in notes.txt /tmp/`):
 
 ```yaml
-put-cmdlet:
+copy-in-cmdlet:
     runs:
         exec:
             - ${docker:exec}
@@ -141,7 +149,7 @@ put-cmdlet:
     values:
         description: Copy a file into the dev container.
         help: |
-            Usage: put HOST-FILE CONTAINER-PATH
+            Usage: copy-in HOST-FILE CONTAINER-PATH
     value-lists:
         arguments:
             - host-file

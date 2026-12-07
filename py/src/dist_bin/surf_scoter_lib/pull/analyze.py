@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""`scoter pull analyze`: check a working directory, and report on it.
+"""`scoter pull-project-config analyze`: check a working directory, and report on it.
 
 `analyze` reads a registered working directory and its provenance, and
 changes nothing but its own record.  It snapshots the working directory,
@@ -453,7 +453,7 @@ def analyze(
 
 
 def changed(config: UserConfig, workdir_id: str, analysis_id: str) -> jdata.DictJsonData:
-    """`scoter pull changed`: the paths added, removed or changed since the analysis.
+    """`scoter pull-project-config changed`: the paths added, removed or changed since the analysis.
 
     Nothing is analyzed: the working directory is snapshotted, and compared
     with the snapshot the analysis named.  `host-file` and `settings-file`

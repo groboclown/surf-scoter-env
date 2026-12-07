@@ -103,33 +103,35 @@ kill-env-cmdlet:
             Run `scoter kill OPTION ...`.  (`kill` stops one of this session's
             jobs, such as a `run`.)
 
-put-cmdlet:
+# `fs-put` and `fs-get` copy files, not commits: the `fs-` keeps them apart
+# from the commands that move commits between your repository and the clone.
+fs-put-cmdlet:
     runs:
         exec: ${docker:put-file}
     values:
         description: Copy a local file into the dev container.
         help: |
-            Usage: put LOCAL_FILE HOST_PATH
-            Copies the LOCAL_FILE, from your local computer, into the HOST_PATH
-            of the dev container.  If the HOST_PATH is a directory, then this
-            copies the local file into that directory, preserving the
-            original filename.
+            Usage: fs-put LOCAL_FILE CONTAINER_PATH
+            Copies the LOCAL_FILE, from your local computer, into the
+            CONTAINER_PATH of the dev container.  If the CONTAINER_PATH is a
+            directory, then this copies the local file into that directory,
+            preserving the original filename.
     value-lists:
         arguments:
             - host-file
             - container-path
 
-get-cmdlet:
+fs-get-cmdlet:
     runs:
         exec: ${docker:pull-file}
     values:
         description: Export a file from the dev container.
         help: |
-            Usage: get HOST_FILE LOCAL_PATH
-            Copies the HOST_FILE from the dev container into the LOCAL_PATH
-            of your local computer.  If the LOCAL_PATH is a directory, then
-            this copies the local file into that directory, preserving the
-            original filename.
+            Usage: fs-get CONTAINER_FILE LOCAL_PATH
+            Copies the CONTAINER_FILE from the dev container into the
+            LOCAL_PATH of your local computer.  If the LOCAL_PATH is a
+            directory, then this copies the file into that directory,
+            preserving the original filename.
     value-lists:
         arguments:
             - container-file
@@ -142,6 +144,62 @@ netlog-bg-cmdlet:
         help: |
             Usage: netlog [OPTION ...]
             Run `scoter netlog OPTION ...` in the background.
+
+# Moving commits between your repository and the dev environment's clone,
+# named from your computer's side: `push` gives the dev environment your
+# commits, `fetch` brings its commits back for review.  Neither runs Git in
+# the clone on this computer.  They take the words typed, as `scoter push`
+# and `scoter fetch` do; a `--host` isn't added, so `fetch` still works from
+# the clone a stopped environment left.
+push-cmdlet:
+    values:
+        sub-command: push
+        description: Give the running dev environment your newer commits (`scoter push`).
+        help: |
+            Usage: push [--host HOST] [--bundle-only]
+            Bundle your repository's branches and tags, and have the dev
+            container's clone fetch them, into its `origin/*` branches for
+            Git.  Its files don't change: merge or rebase in the dev
+            environment (`git merge origin/main`).  Never a `git push` into
+            the clone, which would run its hooks on your computer.
+
+fetch-cmdlet:
+    values:
+        sub-command: fetch
+        description: Bring the dev environment's commits back for review (`scoter fetch`).
+        help: |
+            Usage: fetch [BRANCH ...] [--host HOST] [--show]
+            Fetch the branches named, or every branch, from the dev
+            environment's clone into your repository: for Git, as
+            `scoter/BRANCH`, without its tags, and with no `scoter` remote.
+            Only committed work comes back.  `--show` shows what each branch
+            would bring; then merge it yourself (`git merge scoter/BRANCH`).
+
+# The same, for a project that uses Git: they refuse any other VCS.  (`put`,
+# not `push`, so `git push` into the clone never looks like the thing to do.)
+git-put-cmdlet:
+    runs:
+        args:
+            - --vcs
+            - git
+    values:
+        sub-command: push
+        description: Give the running dev environment your Git commits (`scoter push --vcs git`).
+        help: |
+            Usage: git-put [--host HOST] [--bundle-only]
+            As `push`, for a Git project only.
+
+git-fetch-cmdlet:
+    runs:
+        args:
+            - --vcs
+            - git
+    values:
+        sub-command: fetch
+        description: Bring the dev environment's Git commits back (`scoter fetch --vcs git`).
+        help: |
+            Usage: git-fetch [BRANCH ...] [--host HOST] [--show]
+            As `fetch`, for a Git project only.
 
 docker:
     programs:
@@ -173,6 +231,11 @@ docker:
         # gateway's secrets go this way, never on a command line or in the
         # container's environment.  No `-t`: a terminal would echo the input.
         exec-stdin: ${exec} exec -i {x:container}
+        # Runs a program in a running container, as its user `{x:user}`, in
+        # its directory `{x:dir}`: the command goes after these arguments.
+        # `scoter push` has the dev container's clone fetch your bundled
+        # commits this way (`git-vcs: value-lists: container-fetch`).
+        exec-as: ${exec} exec -u {x:user} -w {x:dir} {x:container}
         # For `scoter cleanup --images`: the images whose name matches
         # `{x:pattern}` (such as `local-surf-scoter/*`), one `REPOSITORY:TAG` a
         # line; removing one; and removing the layers no image uses any more.
@@ -226,7 +289,7 @@ python:
             - ${script}
             - '{x:script}'
 
-# Pulling the project's files into your own configuration (`scoter pull`).
+# Pulling the project's files into your own configuration (`scoter pull-project-config`).
 pull:
     paths:
         # Where `scoter unlock` puts a configuration for you to edit, one
@@ -249,12 +312,12 @@ pull:
         # The template `scoter init` uses when it isn't given one.
         default-template: default
     runs:
-        # The reviewer `scoter pull` runs between seeding and approval, given
+        # The reviewer `scoter pull-project-config` runs between seeding and approval, given
         # the universal configuration file (`{x:universal}`), the working
         # directory's id (`{x:workdir}`) and a session file (`{x:session}`,
         # `surf-scoter-pull-session-1`), which it replaces with its decision:
         # `approve` with the analysis id it showed, or `deny`.  A reviewer
-        # builds on `scoter pull analyze` and `changed`.
+        # builds on `scoter pull-project-config analyze` and `changed`.
         # SECURITY: the reviewer is trusted setup.  It must show the project's
         # text only as plain text: the report's `clean` forms, never HTML or
         # Markdown, which could run the project's script (VER-26).  It only
@@ -352,15 +415,36 @@ git-vcs:
         # from it (the distribution's dev container does as it starts).
         refresh-bundle: ${exec} bundle create {x:bundle} --branches --tags
         set-clone-origin: ${exec} config --file {x:project-clone-dir}/.git/config remote.origin.url {x:origin}
-        # Bringing the container's commits back: run in your repository, it
-        # only reads the clone's objects (`git upload-pack` runs no hooks).
-        fetch-changes-into: ${exec} fetch --no-recurse-submodules {x:project-clone-dir} {x:branch}
-        show-fetch-changes: ${exec} log -p HEAD..FETCH_HEAD
+        # Bringing the container's commits back (`scoter fetch`): run in your
+        # repository, it only reads the clone's objects (`git upload-pack`
+        # runs no hooks).  Each branch comes back as `scoter/BRANCH`, a
+        # remote-tracking branch with no remote behind it, so `git pull
+        # scoter` and `git push scoter` have nothing to act on.
+        # `--no-tags`: Git reads a tag before a branch of the same name, so a
+        # tag the container made could stand in for one of your branches.
+        # `{x:branch}` is a plain branch name; `scoter` refuses any other.
+        fetch-changes-into: ${exec} fetch --no-tags --no-recurse-submodules {x:project-clone-dir} +refs/heads/{x:branch}:refs/remotes/scoter/{x:branch}
+        fetch-all-changes-into: ${exec} fetch --no-tags --no-recurse-submodules {x:project-clone-dir} +refs/heads/*:refs/remotes/scoter/*
+        # What a fetched branch would bring (`scoter fetch --show BRANCH`).
+        show-fetch-changes: ${exec} log -p HEAD..refs/remotes/scoter/{x:branch} --
+        # The files merging a fetched branch would change, for the report of
+        # the ones to look at closely (`scoter fetch BRANCH`, FILE-5).  Run in
+        # your repository (`{x:root}`); the script reads only objects
+        # (`merge-base`, and a raw `diff-tree` without external diff programs
+        # or text conversion).
+        changed-files:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_git_files.py
+            - ${exec}
+            - changed-files
+            - '{x:root}'
+            - HEAD
+            - refs/remotes/scoter/{x:branch}
 
         # Requires the user to review the changes and does not commit them.
         # But it's potentially dangerous because it makes those files from
         # the project clone active.
-        merge-changes: ${exec} merge {x:branch}
+        merge-changes: ${exec} merge --no-commit --no-ff refs/remotes/scoter/{x:branch}
 
         find-root:
             - ${python:script}
@@ -413,7 +497,32 @@ git-vcs:
             - '{x:files}'
     values:
         ignore-file: .gitignore
+        # What the tools add to their messages for Git (`{x:branch}` is the
+        # branch): after `scoter fetch` and `scoter kill --fetch`, how to
+        # review and merge what came back; after `scoter push`, how to use
+        # your commits in the dev container; when `scoter push` only bundled
+        # them, how to fetch the bundle there.
+        fetched-hint: >-
+            For Git: `git log -p HEAD..scoter/{x:branch}` shows its commits, and
+            `git merge --no-commit --no-ff scoter/{x:branch}` merges it without
+            committing, for `git diff --cached` to show.
+        pushed-hint: >-
+            For Git, they're the clone's `origin/BRANCH` branches: in the dev
+            container, `git merge origin/main` (or `git rebase origin/main`), for
+            your branch.
+        bundled-hint: >-
+            For Git, run `git fetch origin` in the dev container's clone: its
+            `origin` is the bundle.
     value-lists:
+        # `scoter push`: the command, run in the dev container's clone (with
+        # `docker: runs: exec-as`), that fetches the bundle `refresh-bundle`
+        # wrote.  The clone's `origin` is the bundle, so this only updates its
+        # `origin/*` branches, never its working tree.  It runs in the
+        # container, so it's the container's Git, not yours.
+        container-fetch:
+            - git
+            - fetch
+            - origin
         # The environment variables these commands don't get.  A project can set
         # them as you enter its directory (a `.envrc`, say), and Git's own point
         # it at another repository (`GIT_DIR`), configuration (`GIT_CONFIG_*`),
@@ -586,7 +695,7 @@ dev-env:
         # `network-gateway-post-start` when its gateway needs it.
 
 
-# What the checks on a configuration look for (`scoter pull`, `scoter lock`,
+# What the checks on a configuration look for (`scoter pull-project-config`, `scoter lock`,
 # `scoter review`, and every `scoter run`), and where your configurations are
 # kept.
 #
@@ -954,6 +1063,94 @@ verification:
                 - drive.google.com
 
     value-lists:
+        # The paths `scoter fetch BRANCH` points out in what the branch would
+        # change, beside symlinks, submodules, executables and unusual names
+        # (FILE-5): files that act once they're in your working tree, or when
+        # you build, test or open the project.  A pattern without a `/` matches
+        # any part of a path (`Makefile`, `*.sh`); one with a `/` matches from
+        # the top (`.github/workflows`).  `*`, `?` and `[...]` work within a
+        # part, and case is ignored.  Add your project's own in your setup,
+        # with a copy plus your entries.
+        fetch-review-paths:
+            # The project's Surf Scoter files.
+            - .surf-scoter.d
+            # Version control.
+            - .gitattributes
+            - .gitmodules
+            - .hgrc
+            # Editor, shell and dev container settings.
+            - .vscode
+            - .idea
+            - .devcontainer
+            - .envrc
+            - .direnv
+            # CI.
+            - .github
+            - .gitlab-ci.yml
+            - .gitlab
+            - .circleci
+            - .travis.yml
+            - azure-pipelines.yml
+            - Jenkinsfile
+            - .pre-commit-config.yaml
+            # Builds and scripts.
+            - Makefile
+            - GNUmakefile
+            - "*.mk"
+            - CMakeLists.txt
+            - "*.cmake"
+            - justfile
+            - Taskfile.yml
+            - Rakefile
+            - "*.sh"
+            - "*.bash"
+            - "*.ps1"
+            - "*.bat"
+            - "*.cmd"
+            - Dockerfile
+            - Containerfile
+            - "*.dockerfile"
+            - docker-compose*.yml
+            - docker-compose*.yaml
+            - compose.yml
+            - compose.yaml
+            # Packages, their install hooks, and where they come from.
+            - package.json
+            - package-lock.json
+            - yarn.lock
+            - pnpm-lock.yaml
+            - .npmrc
+            - .yarnrc
+            - .yarnrc.yml
+            - setup.py
+            - setup.cfg
+            - pyproject.toml
+            - requirements*.txt
+            - poetry.lock
+            - uv.lock
+            - pip.conf
+            - conftest.py
+            - tox.ini
+            - noxfile.py
+            - Cargo.toml
+            - Cargo.lock
+            - build.rs
+            - .cargo
+            - go.mod
+            - go.sum
+            - Gemfile
+            - Gemfile.lock
+            - "*.gemspec"
+            - pom.xml
+            - build.gradle
+            - build.gradle.kts
+            - settings.gradle
+            - settings.gradle.kts
+            - gradle.properties
+            - gradlew
+            - gradlew.bat
+            - .mvn
+            - gradle
         # Domains a project's egress rule can't allow every subdomain of
         # (`*.github.io`, say): public suffixes and shared hosting, where anyone
         # can have a name.  A wildcard on a single label (`*.com`) is always
@@ -1031,6 +1228,7 @@ verification:
             - git-vcs:runs:refresh-bundle
             - git-vcs:runs:set-clone-origin
             - git-vcs:runs:fetch-changes-into
+            - git-vcs:runs:fetch-all-changes-into
             - git-vcs:runs:find-root
             - git-vcs:runs:current-branch
             # The pull reads committed files through these, and only reads
@@ -1038,6 +1236,9 @@ verification:
             - git-vcs:runs:list-files
             - git-vcs:runs:show-file
             - git-vcs:runs:file-status
+            # `scoter fetch BRANCH` lists the files a branch changes through
+            # this, to point out the riskier ones (FILE-5).
+            - git-vcs:runs:changed-files
             # The pull's reviewer shows the project's files; only you choose it (VER-26).
             - pull:runs:reviewer
             # Where an unlocked configuration runs from (VER-37), and the
@@ -1070,6 +1271,9 @@ verification:
             - dev-env:runs:network-gateway-mk-ca
             - dev-env:runs:network-gateway-mk-leaf
             - docker:runs:exec-stdin
+            # `scoter push`: what runs in the dev container, and as whom.
+            - docker:runs:exec-as
+            - git-vcs:value-lists:container-fetch
             # How the tools reach the container.
             - ssh:runs:proxy-command
             # The `listen` cmdlet's port forward: its local end listens on
@@ -1086,6 +1290,7 @@ verification:
         # only when it leaves out one of the default's entries.
         guarded-removals:
             - git-vcs:value-lists:drop-env
+            - verification:value-lists:fetch-review-paths
             - verification:value-lists:egress-refused-wildcards
             - verification:path-lists:public-suffix-lists
             - verification:value-lists:guarded
@@ -1097,7 +1302,7 @@ verification:
         max-file-size: 16777216
         max-snapshot-size: 268435456
         # The review timers for the configuration in use, in days since you
-        # last reviewed it (`scoter pull` or `scoter review`); 0 turns one off
+        # last reviewed it (`scoter pull-project-config` or `scoter review`); 0 turns one off
         # (VER-20).  The notice: once `review-notice-first-days` pass, the next
         # run says the configuration hasn't been reviewed, and again once in
         # each `review-notice-every-days`.  The warning: every run warns.  The

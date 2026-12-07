@@ -7,7 +7,7 @@ chosen by its id, as `scoter list` shows it, for any project; or,
 for the current project, by its name, or all of them.
 
 * Removing the configuration in use leaves the project with none: its next
-  run asks for `scoter pull`.
+  run asks for `scoter pull-project-config`.
 * One a running environment uses is marked, and goes once it stops
   (VER-40).
 * The one an unlocked copy was unlocked from is refused: `scoter lock` or

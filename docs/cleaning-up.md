@@ -69,11 +69,11 @@ scoter kill --host HOST       # Any environment, from anywhere.
 
 If more than one is running, or there's no project where you are, it lists the running ones for you to choose from.  `scoter cleanup` stops every environment whose run is gone, without your naming them.
 
-The project clone and the persistent store are kept, so your work isn't lost.  Before you clear the clone, you can bring your changes back into your project with `--fetch BRANCH`, which fetches the clone's branch into your repository for you to review.  `--clean-project-clone` (or `--clean-project`) removes the clone once the containers are stopped; only use it once you've fetched what you need.  `--clean-persistent-store` removes the persistent store.
+The project clone and the persistent store are kept, so your work isn't lost.  Before you clear the clone, you can bring your changes back into your project with `--fetch BRANCH`, which fetches the clone's branch into your repository as `scoter/BRANCH` for you to review, and lists the changed files that need a closer look.  Once it's stopped, `scoter fetch [BRANCH ...]` still fetches from the kept clone.  `--clean-project-clone` (or `--clean-project`) removes the clone once the containers are stopped; only use it once you've fetched what you need.  `--clean-persistent-store` removes the persistent store.
 
 ## The Project Clone
 
-Each project has one clone, reused by each run, and mounted into the dev container at its `mounts: project-clone`.  At the start of a run, your project's latest commits are bundled for the clone (unless you give `--no-project-fetch`), and the dev container fetches them as it starts, into its `origin/*` branches; your changes in the container stay there until you fetch them back (see [Don't run git or your IDE on the project clone from your host](../README.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host)).
+Each project has one clone, reused by each run, and mounted into the dev container at its `mounts: project-clone`.  At the start of a run, your project's latest commits are bundled for the clone (unless you give `--no-project-fetch`), and the dev container fetches them as it starts, into its `origin/*` branches; your changes in the container stay there until you fetch them back (see [Don't run git or your IDE on the project clone from your host](patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host)).
 
 * `scoter run --clean-project-clone` (or `--clean-project`) starts the clone over, from a fresh clone of your project.  Do this if anything in it looks suspicious.  It keeps the persistent store.
 * `scoter kill --clean-project-clone` removes it once the environment is stopped.
@@ -93,7 +93,7 @@ The dev container keeps its own files between runs, such as its IDE server, cach
 
 ## Configurations
 
-Each project you pull keeps your configurations of it, with a copy of their files: the one in use, and, after a pull replaces it, the one before it (`default.previous`).  `scoter lock` and `scoter review` replace the one they start from, so they don't pile up.
+Each project you pull keeps your configurations of it, with a copy of their files: the one in use, and, after a pull replaces it, the one before it (`default.previous`).  `scoter lock` and `scoter review` replace the one they start from, so they don't pile up; `scoter lock --name NEW` is the exception, as it keeps the one it starts from and adds `NEW` beside it.  `scoter remove NAME` removes one you no longer want.
 
 `scoter list` lists them all, for every project, with how much space their copies take:
 
@@ -116,7 +116,7 @@ scoter remove --all               # In the project: all of them, and forget the 
 scoter remove $( scoter list -q ) # Everything, for every project.
 ```
 
-Only your copies go: the project's own files are never touched.  Removing the configuration in use means the project's next run asks for `scoter pull`.  One a running environment uses goes once it stops.  The one your unlocked copy came from can't be removed until you `scoter lock` or `scoter lock --revert`.  A project whose directory is gone can only be removed by id; `scoter cleanup` removes every such project's configurations.
+Only your copies go: the project's own files are never touched.  Removing the configuration in use means the project's next run asks for `scoter pull-project-config`.  One a running environment uses goes once it stops.  The one your unlocked copy came from can't be removed until you `scoter lock` or `scoter lock --revert`.  A project whose directory is gone can only be removed by id; `scoter cleanup` removes every such project's configurations.
 
 ## Container Images
 

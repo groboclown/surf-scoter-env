@@ -1,7 +1,7 @@
 #SPDX:MIT
-"""`scoter push`: offer the configuration in use back to the project.
+"""`scoter write-project-config`: offer the configuration in use back to the project.
 
-Push reads a locked configuration from the store, never the unlocked copy,
+It reads a locked configuration from the store, never the unlocked copy,
 so what it writes has been reviewed.  It never writes the host file: only
 the configuration's `files/` tree (VER-16, VER-42).
 
@@ -42,8 +42,8 @@ TEMP_PREFIX = ".surf-scoter-push-"
 MODE_DIR = 0o755
 
 
-class PushErr(workdir.PullErr):
-    """The push can't go ahead."""
+class WriteErr(workdir.PullErr):
+    """The write can't go ahead."""
 
 
 @dataclass
@@ -109,18 +109,18 @@ def plan(config: UserConfig, name: str | None = None) -> Plan:
     files_name = config.optional_value("scoter", "project-files-dir")
     _, file_name = seed.files_location(config, ctx.found)
     if files_name is None:
-        raise PushErr("The setup names no `scoter: values: project-files-dir`.")
+        raise WriteErr("The setup names no `scoter: values: project-files-dir`.")
     link = ctx.link()
     if link is None:
-        raise PushErr("This project has no configuration to push: `scoter pull` or `scoter init` makes one.")
+        raise WriteErr("This project has no configuration to write: `scoter pull-project-config` or `scoter init` makes one.")
     if link.unlocked is not None:
-        raise PushErr("Your configuration is unlocked: `scoter lock` reviews it first; only reviewed files are pushed.")
+        raise WriteErr("Your configuration is unlocked: `scoter lock` reviews it first; only reviewed files are written into the project.")
     chosen = (
         configs.find_config(ctx.verified, link, name) if name is not None
         else None if link.in_use is None else configs.load_config(ctx.verified, link.id, link.in_use)
     )
     if chosen is None:
-        raise PushErr(f"There's no configuration {name or 'in use'} to push.")
+        raise WriteErr(f"There's no configuration {name or 'in use'} to write.")
     project_dir = Path(ctx.project_dir)
     _check_project_dir(config, project_dir)
     target = project_dir / files_name
@@ -130,14 +130,14 @@ def plan(config: UserConfig, name: str | None = None) -> Plan:
     if not first:
         st = os.lstat(target)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise PushErr(f"{target} isn't a directory (or it's a symlink); push won't write through it.")
+            raise WriteErr(f"{target} isn't a directory (or it's a symlink); it won't write through it.")
         try:
             live = (
                 snapshot.snapshot_source(target, file_name, limits) if (target / file_name).is_file()
                 else snapshot.snapshot_dir(target, limits)
             ).manifest
         except snapshot.SnapshotErr as err:
-            raise PushErr(f"The project's files can't be read safely, so push won't write into them: {err}") from err
+            raise WriteErr(f"The project's files can't be read safely, so it won't write into them: {err}") from err
     contents = snapshot.from_store(ctx.verified, chosen.snapshot).contents
     changes: list[Change] = []
     for path in sorted(set(chosen.snapshot.files) | set(live.files)):
@@ -162,13 +162,13 @@ def _check_project_dir(config: UserConfig, project_dir: Path) -> None:
     """Refuse a project directory that's a symlink, or inside the tools' own places (VER-39)."""
     st = os.lstat(project_dir)
     if stat.S_ISLNK(st.st_mode) or Path(os.path.realpath(project_dir)) != project_dir:
-        raise PushErr(f"{project_dir} is, or goes through, a symlink; push won't write through it.")
+        raise WriteErr(f"{project_dir} is, or goes through, a symlink; it won't write through it.")
     for section, key in (("scoter", "state-dir"), ("verification", "store"), ("pull", "unlocked-dir")):
         place = config.optional_path(section, key)
         if place is not None:
             real = Path(os.path.realpath(place))
             if project_dir == real or project_dir.is_relative_to(real):
-                raise PushErr(f"{project_dir} is inside `{section}: {key}` ({real}); push won't write there.")
+                raise WriteErr(f"{project_dir} is inside `{section}: {key}` ({real}); it won't write there.")
 
 
 def _mark_uncommitted(config: UserConfig, target: Path, pushed: Plan) -> None:
@@ -214,7 +214,7 @@ def _patch(config: UserConfig, pushed: Plan, files_name: str, limits: snapshot.S
         if change.kind == "same":
             continue
         if change.kind == "extra":
-            out.append(f"# {shown}: in the project, not in your configuration; push leaves it, for you to remove with your VCS.")
+            out.append(f"# {shown}: in the project, not in your configuration; it's left, for you to remove with your VCS.")
             continue
         assert change.entry is not None  # nosec: B101  # only extras have none
         new = pushed.contents[change.path]
@@ -224,7 +224,7 @@ def _patch(config: UserConfig, pushed: Plan, files_name: str, limits: snapshot.S
         if change.kind == "added":
             out.append(f"new file mode {mode}")
         if change.uncommitted:
-            out.append(f"# {shown}: the project's copy has changes nobody committed; the push overwrites them.")
+            out.append(f"# {shown}: the project's copy has changes nobody committed; writing overwrites them.")
         for check in file_checks:
             if checks.file_like(change.path, check.matches, False):
                 warning = f"{shown}: {review.clean(check.reason)} (`{check.id}`)"
@@ -344,7 +344,7 @@ def _first_push(pushed: Plan, limits: snapshot.SnapshotLimits) -> None:
         os.chmod(temp, MODE_DIR)
         # A rename onto an empty directory would succeed: check it's still not there.
         if os.path.lexists(pushed.target):
-            raise PushErr(f"{pushed.target} appeared while pushing; nothing was written.  Push again.")
+            raise WriteErr(f"{pushed.target} appeared while writing; nothing was written.  Run `scoter write-project-config` again.")
         os.rename(temp, pushed.target)
     except BaseException:
         fileutil.rm(temp)
@@ -354,7 +354,7 @@ def _first_push(pushed: Plan, limits: snapshot.SnapshotLimits) -> None:
 def write(config: UserConfig, pushed: Plan) -> Result:
     """Write the plan's files, then make the configuration pushed the link's base."""
     if fileutil.is_windows():
-        raise PushErr("Push needs directory descriptors, which Windows doesn't have; it isn't supported there yet.")
+        raise WriteErr("Writing the project's configuration needs directory descriptors, which Windows doesn't have; it isn't supported there yet.")
     limits = lookup.limits(config)
     result = Result(extras=[c.path for c in pushed.extras])
     if pushed.first:
@@ -379,7 +379,7 @@ def write(config: UserConfig, pushed: Plan) -> Result:
     return result
 
 
-def push(
+def run(
     config: UserConfig,
     *,
     name: str | None = None,
@@ -387,10 +387,10 @@ def push(
     ask: Callable[[str], str] = input,
     say: Callable[[str], None] = print,
 ) -> int:
-    """Show the patch, ask, and write: 0 when the push wrote everything it meant to."""
+    """Show the patch, ask, and write: 0 when it wrote everything it meant to."""
     pushed = plan(config, name)
     if not pushed.writes and not pushed.first:
-        say("Nothing to push: the project's files already match your configuration.")
+        say("Nothing to write: the project's files already match your configuration.")
         for change in pushed.extras:
             say(f"  (The project also has {review.visible(change.path)}, which your configuration doesn't.)")
         return 0
@@ -410,7 +410,7 @@ def push(
     result = write(config, pushed)
     say(f"Wrote {len(result.written)} file(s) into {pushed.target}; review and commit them with your VCS.")
     for path in result.refused:
-        say(f"  Not written: {review.visible(path)} changed after the patch was made; push again to see it.")
+        say(f"  Not written: {review.visible(path)} changed after the patch was made; run `scoter write-project-config` again to see it.")
     for path in result.extras:
         say(f"  Left: {review.visible(path)}, which your configuration doesn't have.")
     return 1 if result.refused else 0

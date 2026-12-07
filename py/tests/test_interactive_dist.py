@@ -12,7 +12,7 @@ from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR, DistTest
 
 @unittest.skipUnless(HAVE_GENERATOR, NEEDS_GENERATOR)
 class DistCmdletsTest(DistTest):
-    """`listen`, `run` and `kill-env`, from `dist-files/setup.yaml`."""
+    """`listen`, `run`, `kill-env`, and the commit cmdlets, from `dist-files/setup.yaml`."""
 
     def test_cmdlets(self) -> None:
         config = UserConfig(self.generate("--distribution-dir", str(self.dist)))
@@ -21,7 +21,7 @@ class DistCmdletsTest(DistTest):
             self.skipTest("no ssh program here")
         self.assertEqual(warnings, [])
         # Every cmdlet loads (no warnings); these are the ones checked here.
-        self.assertLessEqual({"kill-env", "listen", "run"}, set(cmdlets))
+        self.assertLessEqual({"kill-env", "listen", "run", "push", "fetch", "git-put", "git-fetch"}, set(cmdlets))
 
         listen = cmdlets["listen"]
         self.assertEqual((listen.kind, listen.mode), (Kind.HOST_COMMAND, Mode.BACKGROUND))
@@ -40,3 +40,19 @@ class DistCmdletsTest(DistTest):
 
         kill = cmdlets["kill-env"]
         self.assertEqual((kill.sub_command, kill.mode), ("kill", Mode.FOREGROUND))
+
+        # Commits: `push` and `fetch` take the words typed; the `git-` ones pin the VCS first.
+        main = str(self.dist / "bin" / "main_{}.py")
+        for name, sub_command, typed, args in (
+            ("push", "push", "--bundle-only", ["--bundle-only"]),
+            ("fetch", "fetch", "feature --show", ["feature", "--show"]),
+            ("git-put", "push", "", ["--vcs", "git"]),
+            ("git-fetch", "fetch", "feature", ["--vcs", "git", "feature"]),
+        ):
+            with self.subTest(cmdlet=name):
+                cmdlet = cmdlets[name]
+                self.assertEqual((cmdlet.kind, cmdlet.sub_command, cmdlet.mode),
+                                 (Kind.SUB_COMMAND, sub_command, Mode.FOREGROUND))
+                argv = command_line(config, cmdlet, split_line(typed, {}), {}, "/suc")
+                self.assertEqual(argv[-3 - len(args):], [main.format(sub_command), "/suc", sub_command, *args])
+                self.assertIn(f"Usage: {name}", cmdlet.help)

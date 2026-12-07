@@ -1,6 +1,6 @@
 # surf-scoter-env
 
-Secure environment for local development.
+Constructs and maintains a secure environment for local development.  It helps you keep your computer and secrets safe, even when running AI agents or tools that might pull down malware.
 
 ![logo](docs/logo.svg)
 
@@ -8,107 +8,24 @@ Developers need a way to run all their tooling, use their IDE of choice, and hel
 
 Surf Scoter has you run your environment inside a container, using another container like a VPN to control network connectivity, and a small access module to enable limited external access to your host.
 
-Surf Scoter has your back, but it can never prevent social engineering.  In the end, the weak point is you.
+**Surf Scoter has your back, but it can never prevent social engineering.  In the end, the weak point is you.**
 
+## Using Surf Scoter
+
+Surf Scoter requires you to have Python 3.12 or better installed, and a container technology running (such as Docker or Podman).  It's written to work on Windows, Mac, or Linux.
+
+Once you have it [installed](docs/install.md), you'll want to look at:
+
+* [Basic usage patterns](docs/patterns-usage.md)
+* [Keeping your environment secure](docs/patterns-lockdown.md)
+* [Configuring your user settings](docs/system-config-file.md).  No developer environment is the same, so Surf Scoter allows for lots of configuration.
+* [Initial project setup](docs/new-project-setup.md)
+* [Configuring a project for others to use](docs/project-configuration-file.md)
 
 ## Security Notes
 
 These are the things you need to do to keep Surf Scoter's protections working.  The [security documentation](docs/security/README.md) explains the reasons behind each one.
 
-### Review a project before you run it
-
-A project's files (`.surf-scoter.d`) only suggest what its container can do.  `scoter run` never uses them as they are: it runs *your* configuration, a copy you reviewed and approved with `scoter pull`, kept outside the project where it can't change behind your back.  The review is the moment that matters.  The files define how the container can communicate outside its sandbox, which means it can do things you're not ready for:
-
-- **The project configuration file** (`.surf-scoter.d/project.yaml`) lists the commands the container may run on your host.  You can read details on do's and don'ts with this file in the [documentation](docs/project-configuration-file.md), and in [Running commands on the host](#running-commands-on-the-host).
-- **The egress rules** (`egress` in `.surf-scoter.d/project.yaml`) say where the container may connect.
-- **The dev container's `Dockerfile` and `dev-env.yaml`** build and run the container.  Look for multi-line values in `dev-env.yaml`, a final `USER` other than an unprivileged user, and downloads in `RUN` steps.
-
-When the project's files change, the next run says so; `scoter pull` shows you what changed, and nothing changes what you run until you approve it.  Treat changes that come back from the project's clone the same way, before you commit them.
-
-### Don't run git or your IDE on the project clone from your host
-
-Part of running Surf Scoter clones your project into a directory of its own, the *project clone*, which the dev container works on.  This allows the dev container to make alterations to it without affecting your local copy.  The container's other files, such as its IDE server and caches, are kept in its *persistent store*: a container volume, not a directory on your host.
-
-While this helps keep a strong security setup, you need to bring those changes back into your local copy.  However, you need to take care here.  If an agent or malicious package modified the hooks in that directory, then running commands there could trigger them to run on your host computer.
-
-For strongest safety, treat the project clone as untrusted from the host side:
-
-- Use your IDE through its remote connection to the container, not by opening the project clone's folder on the host.
-- Bring changes back by fetching from the project clone into your own repository, then review them before merging or cherry-picking (or use `scoter kill --fetch BRANCH` for one branch):
-
-  ```sh
-  cd ~/src/my-project
-  # Once: the clone as a remote of your repository.
-  git remote add scoter ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone
-  git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-  # Each time: every branch the container made, as scoter/BRANCH.
-  git fetch --no-recurse-submodules scoter
-  git log -p HEAD..scoter/my-branch
-  ```
-
-  Fetching reads the clone's objects without running its hooks or configured commands.  Never *push* into the clone: that runs its hooks on your computer.  `scoter run` gives the clone your newer commits as a bundle file, which the container fetches.
-- Review what you bring back as untrusted code, especially build scripts, before you build or run it on your host.
-- Never run programs from the project clone on your host.
-- If anything looks suspicious, start over from a fresh clone and an empty persistent store with `scoter run --clean-project-clone --clean-persistent-store`.
-- Keep secrets out of the repository and out of the dev container's build context.  Use `vcs: git`, so your untracked files stay behind.
-
-### Keep the network tight
-
-- Keep the egress rules as short as the work permits.  Prefer exact hosts (`registry.npmjs.org`) to wildcards (`*.npmjs.org`).
-- Keep your IDE's automatic port forwarding off (see [Connecting through VS Code](#connecting-through-vs-code)).
-- Check the gateway log now and then (`podman logs HOSTNAME-ng`).  Denied requests show what the code in the container *tried* to reach.
-- If you change the network settings, recheck every [required network property](docs/security/network.md#required-properties).  The [settings documentation](docs/security/settings.md) has a checklist.
-
-### Protect your own computer
-
-- Prefer a rootless container runtime.
-- On a shared computer, keep your home directory at mode `0700` or `0750`.
-- Treat everything inside the container, including your own IDE session there, as visible to the code it runs.
-
-## Using Surf Scoter
-
-Surf Scoter is still in early development stages.  At the moment, you'll need to download the project locally and make some updates for your local configuration.  Future work will aim to make this more turn-key.  Please add your experiences and customizations to the discussions!
-
-### User Setup
-
-To run Surf Scoter, you need to make some configuration settings to allow for an easier connection between your development container environment and your desktop.
-
-You can perform the changes easily with the [`scoter`](py/src/dist_root/scoter.py) script:
-
-```shell
-scoter user-setup
-```
-
-This will perform examine your environment, and ask you questions about how you want to proceed with updates.  At the moment, it:
-
-- examines your user configuration files to see if they're valid.
-- inspects your SSH directory (pulled from your settings) to see if files exist and whether they have the right permissions.
-
-You only need to do this once.
-
-### Starting a Developer Environment for a Project
-
-If you're working with an established Surf Scoter project, and you've run through the above user setup, first **pull** its files into your own configuration:
-
-```shell
-scoter pull
-```
-
-This copies the project's committed files, checks them against your setup, and shows them to you in the terminal: the commands the container may run on your host (a project can declare [host-to-environment pass-through commands](#running-commands-on-the-host), which can lead to security issues), where it may connect, and its container files.  Nothing is used until you approve it.  Then start the environment:
-
-```shell
-scoter run
-```
-
-This builds from your configuration, never the project's live files, and starts up containers.  It will report the launched process hostname, which you use to [connect to it with a shell or IDE](#connecting-to-a-developer-environment).
-
-To change your configuration, `scoter unlock` gives you a copy to edit and run, and `scoter lock` reviews and stores it again (`scoter lock --revert` throws the edits away).  `scoter review` looks at the configuration in use again, `scoter switch NAME` goes to another (a pull keeps the one it replaced as `default.previous`), `scoter list` and `scoter remove` manage them, and `scoter push` offers yours back to the project, if it's yours.  If you want to set up your project to define a Surf Scoter development environment, `scoter init` starts one from a template; [the fine documentation can help](docs/new-project-setup.md).
-
-While it runs, `scoter netlog` shows what the container did through the network gateway: the hosts it reached and was refused, and, with a gateway that reads requests (seekrit), the requests and the secrets put into them, by name.  For each refused host it suggests the egress rule that would allow it, to add to the project and pull; it never changes your configuration.  `scoter netlog --follow` shows each event as it happens, and `--json` gives them as data.
-
-`scoter run` assembles the environment's compose file from the installation's frame and the variant your setup chooses for each container (`dev-env: role-variants`), and checks the result: anything risky it adds, such as a host mount or a GPU, is a finding that `dev-env: values: policy-mode` decides on (by default, it asks).  `scoter compose show` shows what it assembles, `scoter compose list` the variants and features to choose from, and `scoter compose copy ROLE/NAME` copies one for you to change.  For one project, the `settings.yaml` beside your unlocked copy's files can choose another variant, add features, and give the dev container more CPUs or memory, within the variant's limits; it's yours, never pushed, and kept with the configuration ([the settings file](docs/contributors/user-owned-project-files.md#the-settings-file)).  A project can suggest such values (`container: runtime`); each pull and review writes them into your settings file, where your own values win and you can decline any of them, and `scoter compose merge` merges them again.  If you use Docker rather than Podman, set `dev-env: values: container-engine: docker` in your setup.  See [the compose file](docs/security/settings.md#the-compose-file).
-
-When a run ends, it stops its containers, but keeps the project's clone and the container's persistent store for the next run.  If a run was stopped some other way, `scoter kill` stops what it left running, and `scoter cleanup` sweeps up what every stopped run, and every deleted project, left behind.  [Cleaning up after Surf Scoter](docs/cleaning-up.md) covers what's kept, and how to clear it out.
 
 ## Connecting to a Developer Environment
 

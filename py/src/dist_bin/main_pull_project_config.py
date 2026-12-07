@@ -3,7 +3,7 @@
 
 A Surf Scoter sub-command.
 
-    scoter pull [--ref REF | --working-tree] [--name NAME] [--allow-opaque PATH ...]
+    scoter pull-project-config [--ref REF | --working-tree] [--name NAME] [--allow-opaque PATH ...]
                 [--keep-working-dir]
 
 seeds a working directory from the project, runs the setup's reviewer
@@ -11,10 +11,10 @@ seeds a working directory from the project, runs the setup's reviewer
 did.  The plumbing: each phase is its own sub-sub-command, with a fixed
 command line no setting can change.
 
-    scoter pull seed [--ref REF | --working-tree]
-    scoter pull analyze WORKDIR-ID [--output FILE]
-    scoter pull changed WORKDIR-ID ANALYSIS-ID
-    scoter pull approve WORKDIR-ID ANALYSIS-ID [--name NAME]
+    scoter pull-project-config seed [--ref REF | --working-tree]
+    scoter pull-project-config analyze WORKDIR-ID [--output FILE]
+    scoter pull-project-config changed WORKDIR-ID ANALYSIS-ID
+    scoter pull-project-config approve WORKDIR-ID ANALYSIS-ID [--name NAME]
 
 Each prints JSON.  `analyze`, `changed` and `approve` take only ids that
 `seed` registered, read through a SUC that matches the one at seeding

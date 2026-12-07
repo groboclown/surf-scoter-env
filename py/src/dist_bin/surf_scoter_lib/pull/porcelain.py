@@ -1,7 +1,7 @@
 #SPDX:MIT
-"""`scoter pull`: seed, review and approve, as one command.
+"""`scoter pull-project-config`: seed, review and approve, as one command.
 
-The porcelain runs each phase as `scoter pull PHASE`, handing on its own SUC
+The porcelain runs each phase as `scoter pull-project-config PHASE`, handing on its own SUC
 (`subcommand.run`), and the setup's reviewer (`pull: runs: reviewer`)
 between them.  So a replaced reviewer only decides *whether* to approve: it
 can't skip seeding, and `approve` checks everything again.  The working
@@ -26,14 +26,14 @@ REVIEWER_RUN = "reviewer"
 
 @dataclass
 class Options:
-    """What `scoter pull` was asked to do."""
+    """What `scoter pull-project-config` was asked to do."""
 
     ref: str | None = None
     working_tree: bool = False
     keep_working_dir: bool = False
     name: str | None = None
     allow_opaque: list[str] = field(default_factory=list)
-    # Where to seed from: the project (`scoter pull`), the unlocked copy
+    # Where to seed from: the project (`scoter pull-project-config`), the unlocked copy
     # (`scoter lock`) or the configuration in use (`scoter review`).
     source: str = seed.FROM_PROJECT
     # The finding ids an earlier review showed (`scoter review`, VER-41).
@@ -41,12 +41,12 @@ class Options:
 
 
 def _phase(config: UserConfig, args: Sequence[str]) -> jdata.DictJsonData:
-    finished = subcommand.run(config, "pull", args, capture=True)
+    finished = subcommand.run(config, "pull-project-config", args, capture=True)
     if finished.code != 0 or finished.stdout is None:
-        raise workdir.PullErr(f"`scoter pull {args[0]}` failed")
+        raise workdir.PullErr(f"`scoter pull-project-config {args[0]}` failed")
     value = json.loads(finished.stdout)
     if not isinstance(value, dict):
-        raise workdir.PullErr(f"`scoter pull {args[0]}` printed something unexpected")
+        raise workdir.PullErr(f"`scoter pull-project-config {args[0]}` printed something unexpected")
     return value
 
 

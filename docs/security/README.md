@@ -26,5 +26,3 @@ Investigations into what the systems do and where potential weak points exist.
     * [File access](files-attack-vectors.md)
     * [The Host Bridge](host-bridge-attack-vectors.md)
     * [Project verification](verification-attack-vectors.md)
-* [Red Team Events](red-team.md)
-* Proposal: [user-owned project files](../contributors/user-owned-project-files.md), and what it would change here

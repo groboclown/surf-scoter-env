@@ -1157,7 +1157,7 @@ Completed:
 
 ## 14. Add the main_verify.py script
 
-*Superseded by [user-owned project files](user-owned-project-files.md): `scoter verify` is gone; see `scoter pull`.*
+*Superseded by [user-owned project files](user-owned-project-files.md): `scoter verify` is gone; see `scoter pull-project-config`.*
 
 Add in a script that can process the user-directory verified storage and construct the items for the user to verify.
 

@@ -160,6 +160,18 @@ class KillTest(unittest.TestCase):
         self.assertEqual(self.ran(), [["down", env.compose_file], ["fetch", str(self.clone), "feature"]])
         self.assertFalse(self.clone.exists())
 
+    def test_fetch_bad_branch(self) -> None:
+        """A branch name the fetch would refuse stops nothing, and fetches nothing."""
+        self.start()
+        for branch in ("main:main", "--upload-pack=x", "a..b"):
+            with self.subTest(branch=branch):
+                code, text = self.kill(fetch=branch, clean=main_kill.Clean.PROJECT_CLONE)
+                self.assertEqual(code, 1)
+                self.assertIn("Nothing was stopped", text)
+                self.assertEqual(self.ran(), [])
+                self.assertEqual(len(self.listed()), 1)
+                self.assertTrue(self.clone.is_dir())
+
     def test_clean_persistent_store(self) -> None:
         """--clean-persistent-store removes the volume, and keeps the clone."""
         env = self.start()

@@ -52,23 +52,24 @@ What goes in it is up to the dev container.  The distribution's `dev-env` contai
 
 ## Bringing changes back
 
-Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in the [main README](../../README.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone (`scoter kill --fetch BRANCH` does the same for one branch).  The clone can be a permanent remote of your repository, which brings back every branch:
+Everything in the project clone was writable by the container, including its `.git` directory, so Surf Scoter's recommended pattern never runs anything inside the clone on the host.  The pattern, also described in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host), runs Git *in your own repository* and only reads objects from the clone.  `scoter fetch [BRANCH ...]` does it for you, from the running environment's clone or, with none running, the one `scoter kill` kept; `scoter kill --fetch BRANCH` does it for one branch as the environment stops.  By hand, name the clone's path on each fetch, rather than adding it as a remote:
 
 ```sh
 cd ~/src/my-project
-# Once: the clone as a remote of your repository.
-git remote add scoter ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone
-git config remote.scoter.fetch '+refs/heads/*:refs/remotes/scoter/*'
-# Each time: every branch the container made, as scoter/BRANCH.
-git fetch --no-recurse-submodules scoter
+# Every branch the container made, as scoter/BRANCH, without its tags.
+git fetch --no-tags --no-recurse-submodules \
+    ~/.config/surf-scoter.d/state/projects/my-project-3f9a0b1c2d4e/project-clone \
+    '+refs/heads/*:refs/remotes/scoter/*'
 git log -p HEAD..scoter/my-branch
 ```
 
-Git runs in your repository, with your configuration and your hooks.  The clone's side is served by `git upload-pack`, which Git designs to be safe in an untrusted repository: it doesn't run the clone's hooks or the programs its configuration names.  `--no-recurse-submodules` keeps a `.gitmodules` in the fetched commits from sending your Git to other repositories.  Fetching carries only file contents and the executable bit, not ownership, group or other permission bits.
+Git runs in your repository, with your configuration and your hooks.  The clone's side is served by `git upload-pack`, which Git designs to be safe in an untrusted repository: it doesn't run the clone's hooks or the programs its configuration names.  `--no-recurse-submodules` keeps a `.gitmodules` in the fetched commits from sending your Git to other repositories.  `--no-tags` keeps the clone's tags out of your repository: Git reads `refs/tags/NAME` before `refs/heads/NAME`, so a tag the container names after one of your branches would stand in for that branch in `git log`, `git diff` and `git merge`.  Fetching carries only file contents and the executable bit, not ownership, group or other permission bits.
 
-Only ever fetch from the clone.  **Never push into it**: a push runs the clone's hooks on your host ([FILE-1](files-attack-vectors.md#file-1-scoter-run-runs-git-inside-the-project-clone)).
+Only ever fetch from the clone.  **Never push into it**: a push runs the clone's hooks on your host ([FILE-1](files-attack-vectors.md#file-1-scoter-run-runs-git-inside-the-project-clone)).  To give a running environment your newer commits, `scoter push` bundles them in your repository, into the run's setup directory, and runs Git *in the dev container* to fetch the bundle (`docker: runs: exec-as` with `git-vcs: value-lists: container-fetch`); what that prints is the container's, and is cleaned of control characters before it's shown.
 
-Review what arrives as untrusted code before merging, paying particular attention to:
+**Don't make the clone a Git remote** (`git remote add scoter PATH`).  A remote turns the push above into an ordinary `git push scoter`, makes an unreviewed `git pull scoter BRANCH` one command away, and fetches the clone's tags unless `remote.scoter.tagOpt` is `--no-tags`.  Naming the path on each fetch gives the same `scoter/BRANCH` refs for review, and `git push scoter` and `git pull scoter` then fail, as there's no remote by that name.
+
+Review what arrives as untrusted code before merging.  For each branch you name, `scoter fetch BRANCH` (and `scoter kill --fetch BRANCH`) lists what merging it would change that needs a closer look: symlinks, submodules, executables, names with control or non-ASCII characters, and paths in `verification: value-lists: fetch-review-paths`.  The list is a pointer, not a check: it doesn't stop a merge, and every change still needs reading.  Pay particular attention to:
 
 * build and test scripts, CI workflows, and package manifests with install hooks;
 * `.surf-scoter.d/` and `.surf-scoter/` (they change what the *next* environment may do; see [the host bridge](host-bridge.md) and [network](network.md));
@@ -94,13 +95,17 @@ A project's `vcs` value picks a `NAME-vcs` section of the [system configuration]
 * **Hand the clone data, and let the VCS in the container fetch it.**  `refresh-bundle` runs in your repository and writes `{x:bundle}`, which `scoter` renames into the setup directory; `set-clone-origin` runs once, on a fresh clone, from the setup directory, and may only edit the clone's configuration as a file (`git config --file`), pointing it at `{x:origin}`, the bundle's container path.  Both are optional: a VCS without them leaves the clone as it was made.
 * **Clone into `{x:project-clone-dir}` itself.**  It's the directory that's mounted; `scoter` has checked it isn't a symlink.  Don't build paths below it, which the container could redirect.
 
-### Showing and bringing back changes (`fetch-changes-into`, `show-fetch-changes`, `merge-changes`)
+### Showing and bringing back changes (`fetch-changes-into`, `fetch-all-changes-into`, `changed-files`, `show-fetch-changes`, `merge-changes`)
+
+`scoter fetch` runs `fetch-changes-into` once for each branch named (`{x:branch}`, which `scoter` checks is a plain branch name: letters, digits, `.`, `_`, `-` and `/`), or `fetch-all-changes-into` for every branch, both with `{x:project-clone-dir}`.  After each named branch, it runs `changed-files` (`{x:root}`, `{x:branch}`), whose report (`surf-scoter-vcs-changed-files-1`) lists what merging the fetched branch would change: for each file, `added`, `modified` or `deleted`, with its kind before and after, from where the branch parted from yours.  `--show` then runs `show-fetch-changes` for each branch.  All of them run in your repository.
 
 * **Run from the project, and read the clone as data.**  The tool must not load the clone's configuration, hooks or extensions while reading from it.  Check this for each tool: Git's `upload-pack` is designed for it, but other systems may load a repository's settings whenever they open it.  Mercurial, for example, reads a repository's `.hg/hgrc`, which can enable hooks and extensions.
 * **Don't follow symlinks** out of the clone while showing or copying changes, and don't create symlinks in the project that point outside it.
 * **Refuse special files:** devices, sockets and named pipes.
 * **Carry only contents and the executable bit.**  Ownership, group, setuid and setgid bits, and other permissions from the clone mustn't reach the project.
 * **Never overwrite the project without review.**  Bring changes into a branch, or another place you can inspect, before they become active.
+* **Read only objects for `changed-files`**, as for the pull's reports below: no working tree, external diff programs or text conversion, which the fetched commits' `.gitattributes` could name.  Report every changed file, links and submodules as such, and its name as it is: `scoter` shows an unusual name escaped, and points it out.
+* **Keep what comes back apart from your own names.**  Git's commands fetch into `refs/remotes/scoter/`, and leave the clone's tags behind (`--no-tags`): Git reads a tag before a branch of the same name.
 
 ### Reporting committed files (`list-files`, `show-file`, `file-status`)
 
@@ -116,6 +121,7 @@ The pull asks these what the project's files are at a commit, and whether the fi
 
 ### General
 
+* **Give instructions for your VCS** in `values: fetched-hint`, `pushed-hint` and `bundled-hint`, which the tools add to their messages after `scoter fetch`, `scoter push`, and a push that only bundled; `{x:branch}` is the branch.  Point people at reviewing before merging, and at merging without committing where the VCS can.
 * **Set `ignore-file`,** so that, if you keep the project state inside the project, the project's own VCS ignores those directories rather than committing or scanning them.  `scoter run` adds them to it only when they're inside the project.
 * **Treat `{x:...}` values as untrusted text.**  Pass them as single arguments in `runs` templates; never build shell command lines from them.
 * **Recheck the [file access attack vectors](files-attack-vectors.md)** against the new implementation, and add any new risk it brings as a vector there.

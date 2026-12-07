@@ -297,7 +297,7 @@ def open_workdir(config: UserConfig, workdir_id: str) -> WorkDir:
     records = root / RECORDS_DIR / workdir_id
     data = _read(records / PROVENANCE_FILE)
     if data is None or not _is_private_dir(path):
-        raise PullErr(f"{workdir_id}: no such working directory; `scoter pull seed` makes them")
+        raise PullErr(f"{workdir_id}: no such working directory; `scoter pull-project-config seed` makes them")
     try:
         provenance = Provenance.from_json(data)
     except (KeyError, TypeError, ValueError) as err:

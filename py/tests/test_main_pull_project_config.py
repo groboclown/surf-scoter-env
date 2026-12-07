@@ -1,5 +1,5 @@
 #SPDX:MIT
-"""Test the main_pull script, and the pull library: seed, analyze, changed and approve."""
+"""Test the main_pull_project_config script, and the pull library: seed, analyze, changed and approve."""
 import contextlib
 import copy
 import io
@@ -10,7 +10,7 @@ import subprocess  # nosec: B404  # Makes the tests' Git repository.
 import unittest
 from pathlib import Path
 
-import main_pull
+import main_pull_project_config
 from surf_scoter_lib import generator, settings_file, subcommand
 from surf_scoter_lib.pull import analyze, approve, seed, workdir
 from surf_scoter_lib.user_config import UserConfig
@@ -54,7 +54,7 @@ class PullBase(DistTest):
         self.path_env = str(self.bin)
 
     def config(self) -> UserConfig:
-        """The SUC `scoter` gives `pull`: the setup, and the project found, unparsed."""
+        """The SUC `scoter` gives `pull-project-config`: the setup, and the project found, unparsed."""
         suc = json.loads((self.tmp / "first.json").read_text(encoding="utf-8"))
         suc["found-project"] = {
             "project-dir": str(self.project), "vcs-root": None, "vcs": None, "project-branch": None,
@@ -285,19 +285,19 @@ class PullTest(PullBase):
         suc = self.tmp / "suc.json"
         suc.write_text(json.dumps(self.config().raw()), encoding="utf-8")
         with contextlib.redirect_stdout(out):
-            code = main_pull.main(["main_pull.py", str(suc), "pull", "seed", "--working-tree"])
+            code = main_pull_project_config.main(["main_pull_project_config.py", str(suc), "pull-project-config", "seed", "--working-tree"])
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out.getvalue())["id"])
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = main_pull.main(["main_pull.py", str(suc), "pull", "analyze", "../escape"])
+            code = main_pull_project_config.main(["main_pull_project_config.py", str(suc), "pull-project-config", "analyze", "../escape"])
         self.assertEqual(code, 1)
         self.assertIn("isn't a working directory id", err.getvalue())
 
     def test_subcommand(self) -> None:
         """One sub-command runs another with the SUC it was given."""
         seeded = self.seed()
-        finished = subcommand.run(self.config(), "pull", ["analyze", seeded.workdir_id], capture=True)
+        finished = subcommand.run(self.config(), "pull-project-config", ["analyze", seeded.workdir_id], capture=True)
         self.assertEqual(finished.code, 0)
         assert finished.stdout is not None  # nosec: B101  # captured
         self.assertEqual(json.loads(finished.stdout)["workdir"], seeded.workdir_id)

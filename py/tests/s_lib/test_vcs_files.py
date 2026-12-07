@@ -32,6 +32,8 @@ def git_config(runs: dict[str, list[str]] | None = None) -> UserConfig:
             "list-files": _handler("list-files", "{x:root}", "{x:ref}", "{x:path}"),
             "show-file": _handler("show-file", "{x:root}", "{x:commit}", "{x:path}"),
             "file-status": _handler("file-status", "{x:root}", "{x:ref}", "{x:path}", "{x:files}"),
+            # As the distribution's setup gives it: the ref built from the branch.
+            "changed-files": _handler("changed-files", "{x:root}", "HEAD", "refs/remotes/scoter/{x:branch}"),
         }
     return UserConfig({"resolved": {"git-vcs": {"runs": runs, "value-lists": {"drop-env": ["GIT_*"]}}}})
 
@@ -155,6 +157,77 @@ class GitTest(TempDirTest):
         vcs_files.snapshot_commit(self.config, "git", self.repo, "HEAD", self.files, LIMITS)
         self.assertFalse(marker.exists())
 
+    def fetched(self, branch: str = "feature") -> None:
+        """Make the current commit the fetched `branch`, as `scoter fetch` leaves it, and go back to main."""
+        self.git("update-ref", f"refs/remotes/scoter/{branch}", "HEAD")
+        self.git("checkout", "-q", "main")
+
+    def test_changed_files(self) -> None:
+        """What merging the branch would change since it parted from yours, with each file's kind."""
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("repo/proj/added.sh", "#!/bin/sh\n", 0o755)
+        project = self.repo / "proj" / ".surf-scoter.d" / "project.yaml"
+        os.chmod(project, os.stat(project).st_mode | stat.S_IXUSR)
+        (self.repo / "proj" / "other.txt").unlink()
+        os.symlink("/etc/passwd", self.repo / "proj" / "link")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "feature")
+        tip = self.git("rev-parse", "HEAD").strip()
+        self.fetched()
+        # Your own later commit isn't the branch's change.
+        self.write("repo/mine.txt", "mine\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "mine")
+        changes = vcs_files.changed_files(self.config, "git-vcs", self.repo, "feature")
+        self.assertEqual(changes.commit, tip)
+        self.assertEqual(changes.base, self.git("rev-parse", "HEAD~1").strip())
+        changed = vcs_files.Changed
+        kind, change = vcs_files.Kind, vcs_files.Change
+        self.assertEqual(changes.files, {
+            "proj/added.sh": changed(change.ADDED, kind.EXECUTABLE, None),
+            "proj/.surf-scoter.d/project.yaml": changed(change.MODIFIED, kind.EXECUTABLE, kind.FILE),
+            "proj/other.txt": changed(change.DELETED, None, kind.FILE),
+            "proj/link": changed(change.ADDED, kind.SYMLINK, None),
+        })
+
+    def test_changed_files_unrelated(self) -> None:
+        """A branch with no shared history: every file at its tip is new."""
+        self.git("checkout", "-q", "--orphan", "feature")
+        self.git("rm", "-q", "-r", "--cached", ".")
+        self.git("clean", "-q", "-f", "-d")
+        self.write("repo/a\nb", "x")
+        self.git("add", "a\nb")
+        self.git("commit", "-q", "-m", "unrelated")
+        self.fetched()
+        changes = vcs_files.changed_files(self.config, "git-vcs", self.repo, "feature")
+        self.assertIsNone(changes.base)
+        # A name with a newline comes through whole, unrefused: the report shows it escaped.
+        self.assertEqual(changes.files, {"a\nb": vcs_files.Changed(vcs_files.Change.ADDED, vcs_files.Kind.FILE, None)})
+
+    def test_changed_files_no_branch(self) -> None:
+        """A branch that wasn't fetched is an error."""
+        with self.assertRaisesRegex(vcs_files.VcsErr, "rev-parse failed"):
+            vcs_files.changed_files(self.config, "git-vcs", self.repo, "missing")
+
+    def test_changed_files_no_working_tree_reads(self) -> None:
+        """The repository's external diff, text conversion and fsmonitor never run."""
+        self.write("repo/.gitattributes", "* diff=evil\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "attributes")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("repo/proj/other.txt", "changed\n")
+        self.git("commit", "-q", "-am", "change")
+        self.fetched()
+        # Only now: the test's own Git would run them.
+        marker = self.tmp / "ran"
+        hook = self.write("hook.sh", f"#!/bin/sh\ntouch {marker}\ncat\n", 0o755)
+        self.git("config", "core.fsmonitor", str(hook))
+        self.git("config", "diff.external", str(hook))
+        self.git("config", "diff.evil.textconv", str(hook))
+        changes = vcs_files.changed_files(self.config, "git-vcs", self.repo, "feature")
+        self.assertEqual(list(changes.files), ["proj/other.txt"])
+        self.assertFalse(marker.exists())
+
 
 @unittest.skipUnless(POSIX, "runs Python handlers")
 class HandlerOutputTest(TempDirTest):
@@ -248,3 +321,33 @@ class HandlerOutputTest(TempDirTest):
         for outside in (self.tmp, self.tmp.parent):
             with self.subTest(outside=outside), self.assertRaises(vcs_files.VcsErr):
                 vcs_files.repo_path(self.tmp, outside)
+
+    def test_changed_files_refused(self) -> None:
+        """A `changed-files` report is checked too."""
+        commit = self.COMMIT
+
+        def report(files: str, base: str = f'"{commit}"') -> str:
+            return repr(
+                f'{{"$schema": "surf-scoter-vcs-changed-files-1", "base": {base}, '
+                f'"commit": "{commit}", "files": {files}}}'
+            )
+
+        ok = vcs_files.changed_files(
+            git_config({"changed-files": fake(report('{"x": {"change": "added", "kind": "file", "was": null}}', "null"))}),
+            "git-vcs", self.tmp, "b",
+        )
+        self.assertIsNone(ok.base)
+        self.assertEqual(ok.files["x"].kind, vcs_files.Kind.FILE)
+        cases = {
+            "unknown keys": repr('{"$schema": "surf-scoter-vcs-changed-files-1", "other": 1}'),
+            "must have `change`": report('{"x": {"change": "added"}}'),
+            "`change` must be": report('{"x": {"change": "renamed", "kind": "file", "was": "file"}}'),
+            "`kind` must be": report('{"x": {"change": "added", "kind": "device", "was": null}}'),
+            "don't fit a file added": report('{"x": {"change": "added", "kind": "file", "was": "file"}}'),
+            "don't fit a file deleted": report('{"x": {"change": "deleted", "kind": "file", "was": "file"}}'),
+            "`base` isn't an object id": report("{}", '"HEAD"'),
+            "not a path": report('{"": {"change": "added", "kind": "file", "was": null}}'),
+        }
+        for message, output in cases.items():
+            with self.subTest(message=message), self.assertRaisesRegex(vcs_files.VcsErr, message):
+                vcs_files.changed_files(git_config({"changed-files": fake(output)}), "git-vcs", self.tmp, "b")

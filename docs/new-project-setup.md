@@ -26,10 +26,10 @@ When it works, review and store it:
 
 ```shell
 scoter lock           # Review what you made, and store it as your configuration.
-scoter push           # Write it into the project's `.surf-scoter.d`, to commit.
+scoter write-project-config           # Write it into the project's `.surf-scoter.d`, to commit.
 ```
 
-`scoter lock` shows the same review a pull does; until you approve it, nothing is stored.  `scoter lock --revert` throws your edits away instead.  `scoter push` shows the change as a patch and asks before writing; it never deletes a file and never writes your host file (where each command's program is on your computer).  Commit the result with your VCS: from then on, others `scoter pull` it.
+`scoter lock` shows the same review a pull does; until you approve it, nothing is stored.  `scoter lock --revert` throws your edits away instead.  `scoter write-project-config` shows the change as a patch and asks before writing; it never deletes a file and never writes your host file (where each command's program is on your computer).  Commit the result with your VCS: from then on, others `scoter pull-project-config` it.
 
 ### Working on the Setup
 
@@ -39,13 +39,13 @@ Your configuration is yours: the project's files only suggest one.  To change it
 scoter unlock         # A copy of your configuration in use, to edit.
 # ... edit, and `scoter run`, as often as you like ...
 scoter lock           # Review and store it; or `scoter lock --revert`.
-scoter push           # Offer it to the project, if it's yours.
+scoter write-project-config           # Offer it to the project, if it's yours.
 ```
 
 While it's unlocked:
 
 * **Runs use the copy as it is**, staged when each run starts, with a warning before each that it's unreviewed.  The setup's checks still run, and anything they refuse still stops the run.  Host commands are found on your computer as the run starts, and listed.
-* **`scoter pull` and `scoter push` refuse**, so a pull never drops your edits, and only reviewed files reach the project.
+* **`scoter pull-project-config` and `scoter write-project-config` refuse**, so a pull never drops your edits, and only reviewed files reach the project.
 * **After a while the warning gets louder** (`pull: values: unlock-reminder-days`), listing what the configuration allows; a setup can also stop runs after `unlock-days`.  `scoter lock`, then `scoter unlock`, starts the count again.
 
 `scoter list` shows your configurations, `scoter switch NAME` uses another (a pull keeps the one it replaced as `default.previous`), and `scoter remove` removes them.  See [Cleaning up after Surf Scoter](cleaning-up.md) to clear out the images and state your runs leave.

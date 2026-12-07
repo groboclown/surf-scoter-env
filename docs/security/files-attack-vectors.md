@@ -46,7 +46,7 @@ Related vectors elsewhere: crafted mount points ([DEV-2](dev-container-attack-ve
 ### FILE-1: `scoter run` runs Git inside the project clone
 
 **Severity:** Critical.  **Status:** Closed.
-**Where:** `_setup_project_clone`, `_refresh_bundle` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
+**Where:** `_setup_project_clone` and `_point_clone_at_bundle` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `refresh_bundle` and `fetch_in_container` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py), for `scoter run` and `scoter push` ([`main_push.py`](../../py/src/dist_bin/main_push.py)); `git-vcs: runs: refresh-bundle` and `set-clone-origin` in [`setup.yaml`](../../dist-files/setup.yaml); the fetch in the distribution's [`entrypoint.sh`](../../containers/dev-env/entrypoint.sh).
 
 When the project clone already existed, `scoter run` refreshed it by running `git fetch --all` on the host, with the clone as its working directory.  Git read the clone's `.git/config` and hooks, which an earlier container session could have rewritten.  A remote's `uploadpack` or `sshCommand` setting, or a `reference-transaction` hook, ran a program on the host.  Project verification didn't help: the clone isn't part of what's reviewed.
 
@@ -54,9 +54,9 @@ When the project clone already existed, `scoter run` refreshed it by running `gi
 
 **What replaced it.**  The host never runs Git in the clone.  Each run, `refresh-bundle` runs `git bundle create --branches --tags` in your repository (`vcs-root`), and writes `project.bundle` into the read-only setup directory.  After a fresh clone, `set-clone-origin` points its `origin` at the bundle's path in the container, editing only the new clone's configuration file with `git config --file`, before the container has ever seen it.  Git *in the container* fetches `origin`; the distribution's dev container does so as it starts, which updates the remote-tracking branches, as `git fetch --all` did.  The clone's hooks and configuration now only ever run inside the container.
 
-**Red team:** from the container, plant hooks, `core.hooksPath`, `core.fsmonitor` and smudge filters in the clone's `.git`, then run `scoter run`, with and without `--clean-project-clone`, and check that nothing runs on the host.  Look for any other command the tools run with the clone as its repository or working directory, in every VCS section.
+**Red team:** from the container, plant hooks, `core.hooksPath`, `core.fsmonitor` and smudge filters in the clone's `.git`, then run `scoter run` (with and without `--clean-project-clone`), `scoter push`, `scoter fetch` (with and without a branch, and with the environment stopped) and `scoter kill --fetch`, and check that nothing runs on the host.  Integration test `03-run-and-kill` does this.  Look for any other command the tools run with the clone as its repository or working directory, in every VCS section.
 
-**When changing this code:** never run a VCS command with the clone as its working directory or repository, including pushing into it.  Give the clone data (a bundle, a read-only mount) and let the VCS in the container fetch it.  Bring changes back only by reading the clone from your repository (`fetch-changes-into`).
+**When changing this code:** never run a VCS command with the clone as its working directory or repository, including pushing into it.  Give the clone data (a bundle, a read-only mount) and let the VCS in the container fetch it.  Bring changes back only by reading the clone from your repository (`fetch-changes-into`, `fetch-all-changes-into`), and inspect them there (`changed-files`, `show-fetch-changes`), never in the clone.
 
 ### FILE-2: Object files shared with the project repository
 
@@ -80,7 +80,7 @@ Both clones now use `--no-local`, which makes Git copy the objects through its n
 
 `merge-changes` copies the whole project clone over the project with `cp -R`, with no review step and no protection against symlinks.  A symlink planted in one session, followed by a directory of the same name in the next, can make the copy write outside the project.  `show-fetch-changes` uses `diff -R`, which follows symlinks to host files.  `local-clone` copies untracked and ignored files, including secrets, into the clone.
 
-The container's own files, in its persistent store, are a container volume, not part of the clone, so `merge-changes` doesn't copy them.  No `scoter` command calls `merge-changes` or `show-fetch-changes` yet (`scoter fetch` isn't implemented), so this needs the developer to run them.
+The container's own files, in its persistent store, are a container volume, not part of the clone, so `merge-changes` doesn't copy them.  No `scoter` command calls `merge-changes`, so this needs the developer to run it.  `scoter fetch --show BRANCH` runs `show-fetch-changes`, which for Git shows a fetched branch's commits as text (`git log -p`), in your repository.
 
 **Red team:** the two-step symlink-then-directory sequence against `merge-changes`; a symlink to a host secret, shown through `show-fetch-changes`.
 
@@ -89,7 +89,7 @@ The container's own files, in its persistent store, are a container volume, not 
 ### FILE-4: Host tools acting on the project clone
 
 **Severity:** High.  **Status:** By design; the developer must not use host tools there.
-**Where:** the developer's tools; the guidance in the [main README](../../README.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host).
+**Where:** the developer's tools; the guidance in [Don't run git or your IDE on the project clone from your host](../patterns-lockdown.md#dont-run-git-or-your-ide-on-the-project-clone-from-your-host).
 
 Many tools read configuration from the directory they run in: Git (hooks, `core.fsmonitor`), IDEs (`.vscode/tasks.json`, `.idea` run configurations, recommended extensions), environment managers (`.envrc`, `.mise.toml`, `.tool-versions`), and build tools (`Makefile`, `package.json` py/src/dist_bin).  Opening or running any of them in the project clone on the host runs the container's code there.  The same goes for a pull's working directory and your unlocked copy, which hold the project's files: seeding copies tool configuration only inside container directories (where it's build input), and says to open the working directory in the IDE's restricted mode.
 
@@ -99,13 +99,13 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 
 ### FILE-5: Changes brought back to the project
 
-**Severity:** High.  **Status:** By design; the developer's review is the control.
-**Where:** the [recommended return path](files.md#bringing-changes-back).
+**Severity:** High.  **Status:** By design; the developer's review is the control, and `scoter fetch BRANCH` points out the changes below.
+**Where:** the [recommended return path](files.md#bringing-changes-back); the report in [`fetch_review.py`](../../py/src/dist_bin/surf_scoter_lib/fetch_review.py), from the VCS's `changed-files` ([`vcs_git_files.py`](../../py/src/dist_bin/vcs_git_files.py) for Git) and `verification: value-lists: fetch-review-paths`.
 
 `git fetch` from the project clone runs nothing, but what it brings is code the container wrote.  Changes that are easy to miss in review:
 
 * build and test scripts, CI workflows, package manifests with install hooks;
-* anything in `.surf-scoter.d/` (the project file, and the dev containers' `Dockerfile`, `dev-env.yaml` and build files, and its `egress` rules).  These no longer change what the next environment may do: a run uses only your configuration, and a change to the project's files reaches it only through `scoter pull`'s review, which shows every change since your last pull in full.  What's left is the review's own gaps ([VER-3](verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts), [VER-27](verification-attack-vectors.md#ver-27-approval-cant-prove-a-person-reviewed)), and the developer committing such a change without looking;
+* anything in `.surf-scoter.d/` (the project file, and the dev containers' `Dockerfile`, `dev-env.yaml` and build files, and its `egress` rules).  These no longer change what the next environment may do: a run uses only your configuration, and a change to the project's files reaches it only through `scoter pull-project-config`'s review, which shows every change since your last pull in full.  What's left is the review's own gaps ([VER-3](verification-attack-vectors.md#ver-3-the-review-doesnt-show-everything-it-accepts), [VER-27](verification-attack-vectors.md#ver-27-approval-cant-prove-a-person-reviewed)), and the developer committing such a change without looking;
 * `.vscode/`, `.idea/` and other settings tools act on when they open a folder;
 * symlinks, which point at host files once checked out on the host;
 * `.gitmodules` entries pointing at attacker-controlled repositories.
@@ -113,7 +113,9 @@ Many tools read configuration from the directory they run in: Git (hooks, `core.
 
 **Red team:** get a change from each category through a realistic review.
 
-**When changing this code:** tooling that highlights these categories in a fetched change would directly reduce this risk.
+For each branch it names, `scoter fetch` (and `scoter kill --fetch`) lists the changed files a merge would bring that fall in these categories: symlinks, submodules, executables, names with control or non-ASCII characters (shown escaped), and paths matching `fetch-review-paths` (build and CI files, package manifests, editor settings, `.surf-scoter.d`, `.gitattributes` and `.gitmodules`).  It's a pointer: a file it doesn't list can still do harm (a source file the build compiles, a test the test runner runs), and it doesn't stop a merge.  `scoter fetch` with no branch fetches every branch, and lists nothing.  The list is a [guarded setting](settings.md) against removals, so a setup that drops an entry is reported.
+
+**When changing this code:** keep `changed-files` reading only objects, never the working tree (the fetched `.gitattributes` could name a filter or a text conversion), and keep its report showing every changed file.  Add to `fetch-review-paths` as new kinds of file that act on their own appear.
 
 ### FILE-6: The project clone and setup separation
 
@@ -160,7 +162,7 @@ The project's run files used to be under the project directory (`.dev-env/`), so
 ### FILE-10: The clone's path through container symlinks
 
 **Severity:** High.  **Status:** Closed.
-**Where:** `_setup_project_clone` and `_check_real_dir` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
+**Where:** `_setup_project_clone` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `check_real_dir` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py); `project-state: paths` in [`setup.yaml`](../../dist-files/setup.yaml); the project clone mount in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
 
 The project file's old `container: workspace-subdir` put the clone in a sub-directory of the directory mounted in the container, beside the container's home directory, and the host joined the sub-path to it.  The container could replace a directory on that path with a symlink between sessions, so the next `scoter run` cloned into, ran Git in, or (with `--clean-workspace`) deleted a directory of the container's choosing, such as `~/bin` or `~/.ssh`.
 
@@ -173,11 +175,13 @@ Now the clone is the mounted directory itself (`project-state: paths: project-cl
 ### FILE-11: `kill --fetch` fetches from the wrong directory
 
 **Severity:** Low.  **Status:** Closed.
-**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py).
+**Where:** `project_clone_dir` in the environment record written by [`main_run.py`](../../py/src/dist_bin/main_run.py); the fetch in [`main_kill.py`](../../py/src/dist_bin/main_kill.py) and [`main_fetch.py`](../../py/src/dist_bin/main_fetch.py), through `fetch_changes` in [`vcs_clone.py`](../../py/src/dist_bin/surf_scoter_lib/vcs_clone.py).
 
 With the old `workspace-subdir`, the environment record kept the mounted directory, not the clone below it, so `scoter kill --fetch` fetched from the container's home directory, or whatever repository the container made there.  The record now keeps the clone's directory, which is the mounted directory itself, and that's what the fetch reads.
 
-**Red team:** check that `scoter kill --fetch` reads from the clone `scoter run` made.
+`scoter fetch` reads the same record, with the configuration the run used.  With no environment running, it reads `project-state: paths: project-clone-dir` from the configuration in use, staged into a temporary directory, and refuses a clone that's a symlink.
+
+**Red team:** check that `scoter kill --fetch` and `scoter fetch` read from the clone `scoter run` made, and, with no environment running, from the one the configuration in use names, not one a project setting could redirect.
 
 
 ## Sensitive code

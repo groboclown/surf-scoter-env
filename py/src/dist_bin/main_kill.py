@@ -14,7 +14,6 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from subprocess import SubprocessError  # nosec B404  # We know the security implications
 
 from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
@@ -26,6 +25,7 @@ from surf_scoter_lib import (
     persistent_store,
     run_config,
     ssh_hosts,
+    vcs_clone,
 )
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.err import SurfScoterErr
@@ -74,6 +74,11 @@ def run_kill(
     config-cleanup` says; `scoter cleanup` keeps them, to ask about them all
     at once.
     """
+    # Checked first: a name the fetch would refuse mustn't stop the environment.
+    problem = vcs_clone.branch_name_problem(fetch_branch) if fetch_branch else None
+    if problem:
+        print(f"Can't fetch {fetch_branch!a}: {problem}.  Nothing was stopped.", file=sys.stderr)
+        return 1
     try:
         file = config.require_path("scoter", "running-envs")
         lock_file = config.require_path("scoter", "running-envs-lock")
@@ -109,7 +114,9 @@ def run_kill(
     if env.resources_dir:
         gateway_start.remove_ca(Path(env.resources_dir))
 
-    if fetch_branch and not _fetch(recorded, env, fetch_branch):
+    if fetch_branch and not vcs_clone.fetch_changes(
+        recorded, project_clone_dir=env.project_clone_dir, project_dir=env.project_dir, branch=fetch_branch,
+    ):
         print("Its project clone is kept, and it's still listed.", file=sys.stderr)
         return 1
     if Clean.PROJECT_CLONE in clean and env.project_clone_dir:
@@ -159,34 +166,6 @@ def run_kill(
         except (OSError, SurfScoterErr) as err:
             print(f"Couldn't remove the ssh entries for {env.host}: {err}", file=sys.stderr)
     return 0
-
-
-def _fetch(config: UserConfig, env: EnvironmentDesc, branch: str) -> bool:
-    """Fetch the project clone's `branch` into the project; False, having said why, if it can't be."""
-    try:
-        section = config.get_vcs_section()
-    except SurfScoterErr as err:
-        print(f"Can't fetch: {err}", file=sys.stderr)
-        return False
-    if section is None or not env.project_clone_dir or not env.project_dir:
-        print("Can't fetch: the project has no version control system, or no clone.", file=sys.stderr)
-        return False
-    root = config.active_location("vcs-root") or Path(env.project_dir)
-    print(f"Fetching {branch} from the project clone into {root}...")
-    try:
-        res = config.run_command(
-            section, "fetch-changes-into", cwd=Path(root), on_error=OnError.RETURN,
-            capture=Capture.NONE,
-            template={"project-clone-dir": env.project_clone_dir, "branch": branch},
-        )
-    except (OSError, SubprocessError, SurfScoterErr) as err:
-        print(f"Couldn't fetch: {err}", file=sys.stderr)
-        return False
-    if res.returncode != 0:
-        print("Couldn't fetch the project clone's changes.", file=sys.stderr)
-        return False
-    print("Fetched.  Review them before you merge them (`show-fetch-changes`, for Git `git log -p HEAD..FETCH_HEAD`).")
-    return True
 
 
 def _unsafe_to_remove(clone: Path, config: UserConfig, found_config: UserConfig, env: EnvironmentDesc) -> str | None:
@@ -239,7 +218,8 @@ def main(argv: Sequence[str]) -> int:
         action="store",
         dest="fetch_branch",
         help=(
-            "Fetch this branch from the project's clone into your project directory."
+            "Once it's stopped, fetch this branch from the project's clone into your repository, "
+            "as `scoter fetch BRANCH` does."
         ),
     )
     parser.add_argument(

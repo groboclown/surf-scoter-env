@@ -9,7 +9,7 @@ Squid only sees each `CONNECT`: the host and port, never what's inside.  It enfo
 
 | Input | Controlled by | Handled in |
 | --- | --- | --- |
-| Egress rules | Your configuration (the project's suggestion, reviewed at `scoter pull`) | [`gateway_squid.py`](../../py/src/dist_bin/gateway_squid.py) turns them into the host list; [`squid.conf`](../../containers/network-gateway-squid/squid.conf) enforces it |
+| Egress rules | Your configuration (the project's suggestion, reviewed at `scoter pull-project-config`) | [`gateway_squid.py`](../../py/src/dist_bin/gateway_squid.py) turns them into the host list; [`squid.conf`](../../containers/network-gateway-squid/squid.conf) enforces it |
 | `CONNECT` requests, hostnames | Code in the dev container | [`squid.conf`](../../containers/network-gateway-squid/squid.conf) |
 | DNS answers for allowed domains | Whoever runs those domains' DNS | [`blocked-destinations.txt`](../../containers/network-gateway-squid/blocked-destinations.txt), [`egress.nft`](../../containers/firewall-router/egress.nft) |
 | The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`frame.yaml`](../../dist-files/defaults/frame.yaml) |

@@ -3,7 +3,7 @@
 
 `scoter` builds the universal configuration file (the SUC), saves it to a
 private temporary file, and runs `main_NAME.py` with it through the setup's
-`python: runs: sub-command`.  A porcelain sub-command (`pull`, `lock`,
+`python: runs: sub-command`.  A porcelain sub-command (`pull-project-config`, `lock`,
 `review`) runs its phases the same way, with one difference: it hands on the
 SUC it was given rather than building a new one, so the porcelain and its
 phases always agree on where the state directory and the store are

@@ -44,7 +44,7 @@ edit() {
 it_say "user setup, and pulling the project"
 scoter user-setup --non-interactive > "${IT_SANDBOX}/user-setup.log" 2>&1 \
     || { cat "${IT_SANDBOX}/user-setup.log" >&2; it_fail "user setup failed"; }
-it_approve pull
+it_approve pull-project-config
 first=$( scoter list -q )
 
 it_say "unlocking it, and running an edit"
@@ -57,9 +57,9 @@ it_expect "${IT_SANDBOX}/run.log" "You're running your unlocked configuration"
 it_expect "${built}/Dockerfile" "RUN echo tried"
 
 it_say "while unlocked, a pull and a push refuse"
-scoter pull > "${IT_SANDBOX}/pull.log" 2>&1 && it_fail "a pull ran while unlocked"
+scoter pull-project-config > "${IT_SANDBOX}/pull.log" 2>&1 && it_fail "a pull ran while unlocked"
 it_expect "${IT_SANDBOX}/pull.log" "Your configuration is unlocked"
-scoter push --yes > "${IT_SANDBOX}/push.log" 2>&1 && it_fail "a push ran while unlocked"
+scoter write-project-config --yes > "${IT_SANDBOX}/push.log" 2>&1 && it_fail "a push ran while unlocked"
 it_expect "${IT_SANDBOX}/push.log" "unlocked"
 
 it_say "throwing the edit away: asked first, then reverted"
@@ -96,7 +96,7 @@ it_expect "${IT_SANDBOX}/compose.log" "gateway: envoy"
 it_expect "${IT_SANDBOX}/compose.log" '"cpus": 2'
 
 it_say "pushing it into the project"
-scoter push --yes > "${IT_SANDBOX}/push.log" 2>&1 || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the push failed"; }
+scoter write-project-config --yes > "${IT_SANDBOX}/push.log" 2>&1 || { cat "${IT_SANDBOX}/push.log" >&2; it_fail "the push failed"; }
 it_expect "${IT_SANDBOX}/push.log" "Wrote 1 file(s)"
 it_expect "${IT_PROJECT}/.surf-scoter.d/env/Dockerfile" "RUN echo kept"
 [ ! -e "${IT_PROJECT}/.surf-scoter.d/host.json" ] || it_fail "the host file was pushed"
