@@ -137,6 +137,11 @@ def set_level(level: LogLevel) -> LogLevel:
     return old
 
 
+def is_quiet() -> bool:
+    """Return True if the log level is quiet or lower."""
+    return LEVEL[0] <= WARNING
+
+
 def set_style(style: OutputStyle) -> OutputStyle:
     """Set the current output style, and return the old."""
     old = STYLE[0]

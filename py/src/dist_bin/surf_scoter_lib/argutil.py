@@ -76,7 +76,7 @@ class LogAction(argparse.Action):
 
     def __init__(self, option_strings: Sequence[str], dest: str, help: str) -> None:
         super().__init__(
-            ["--silent", "--quiet", "--verbose", "--debug", "--trace"],
+            ["--silent", "--quiet", "-q", "--verbose", "--debug", "--trace"],
             dest, nargs=0, const=None, default=None, type=None,
             choices=None, required=False, help=help, metavar=None,
         )
@@ -94,9 +94,9 @@ class LogAction(argparse.Action):
     ) -> None:
         if option_string == "--silent":
             log.set_level(log.NOTICE)
-        if option_string == "--quiet":
+        elif option_string in ("--quiet", "-q"):
             log.set_level(log.WARNING)
-        if option_string == "--verbose":
+        elif option_string == "--verbose":
             log.set_level(log.VERBOSE)
         elif option_string == "--debug":
             log.set_level(log.USER_DEBUG)

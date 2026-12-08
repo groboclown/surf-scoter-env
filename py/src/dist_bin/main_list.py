@@ -76,15 +76,10 @@ def main(argv: Sequence[str]) -> int:
     ))
     if not config:
         return BAD_EXECUTION_ARGS_CODE
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        dest="quiet",
-        help="Show only the configurations' ids, one per line, for `scoter remove`.",
-    )
-    args = parser.parse_args(argv)
-    return run_list(config, listing=Listing.IDS if args.quiet else Listing.FULL)
+    parser.parse_args(argv)
+    # The argument parsing sets the log level.  Use that as the trigger for
+    # setting the quietness.
+    return run_list(config, listing=Listing.IDS if log.is_quiet() else Listing.FULL)
 
 
 if __name__ == "__main__":
