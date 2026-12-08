@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from surf_scoter_lib import fileutil, ssh_hosts
+from surf_scoter_lib import fileutil, log, ssh_hosts
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
 
@@ -128,7 +128,7 @@ class SshHostsTest(unittest.TestCase):
         self.assertFalse(ssh_hosts.release(self.config(mode="ask"), "scoter-a", ask=lambda _: "n"))
         stdin, sys.stdin = sys.stdin, io.StringIO()
         try:
-            with capture_log() as (_, err):
+            with capture_log(log.VERBOSE) as (_, err):
                 self.assertFalse(ssh_hosts.release(self.config(), "scoter-a"))
         finally:
             sys.stdin = stdin

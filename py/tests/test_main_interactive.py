@@ -106,7 +106,7 @@ class BuiltinsTest(SessionCase):
         """An assignment with a command, an unknown command, an unset variable."""
         session = self.session()
         for line, status, message in [
-            ("A=1 list-vars", "2", "can't run a command too"),
+            ("A=1 list-vars", "2", "can't also run a command"),
             ("zzz", "127", "`zzz`: unknown command"),
             ("host-port=1", "127", "unknown command"),
             ("echo $UNSET", "2", "`$UNSET` isn't set"),

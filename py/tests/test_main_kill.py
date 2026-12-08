@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import main_kill
+from surf_scoter_lib import log
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
 
@@ -84,10 +85,13 @@ class KillTest(unittest.TestCase):
         (self.state / "environments" / env.host).mkdir(parents=True)
         return env
 
-    def kill(self, *, host: str | None = None, fetch: str | None = None,
-             clean: main_kill.Clean = main_kill.Clean.NOTHING,
-             project: bool = True) -> tuple[int, str]:
-        with capture_log() as (out, err):
+    def kill(
+        self, *,
+        host: str | None = None, fetch: str | None = None,
+        clean: main_kill.Clean = main_kill.Clean.NOTHING,
+        project: bool = True,
+    ) -> tuple[int, str]:
+        with capture_log(log.VERBOSE) as (out, err):
             code = main_kill.run_kill(
                 UserConfig(self.suc(project=project)), host=host, fetch_branch=fetch, clean=clean,
             )

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import main_list
 import main_remove
-from surf_scoter_lib import fileutil, jdata
+from surf_scoter_lib import fileutil, jdata, log
 from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, remove, snapshot, store
 
@@ -91,7 +91,7 @@ class RemoveTest(StoreTest):
     """Removing configurations by name, id, or all of them."""
 
     def run_remove(self, *names: str, everything: bool = False, outside: bool = False) -> tuple[int, str, str]:
-        with capture_log() as (out, err):
+        with capture_log(log.VERBOSE) as (out, err):
             pick = remove.Pick.ALL if everything else remove.Pick.NAMED
             code = main_remove.run_remove(self.config(outside=outside), names, pick=pick)
         return code, out.getvalue(), err.getvalue()
@@ -112,10 +112,10 @@ class RemoveTest(StoreTest):
     def test_list_and_remove_by_name(self) -> None:
         """The project's configurations are listed; one removed by name leaves the project without one in use."""
         first = self.configure("a: 1\n", "mine")
-        code, _, err = self.run_remove()
+        code, out, err = self.run_remove()
         self.assertEqual(code, 0)
-        self.assertIn(f"{first.id}  mine", err)
-        self.assertIn("(in use)", err)
+        self.assertIn(f"{first.id}  mine", out)
+        self.assertIn("(in use)", out)
         code, _, err = self.run_remove("mine")
         self.assertEqual(code, 0, err)
         self.assertIn("Removed 1", err)

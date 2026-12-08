@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 import main_push
+from surf_scoter_lib import log
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
 
@@ -101,7 +102,7 @@ class PushTest(unittest.TestCase):
         return env
 
     def push(self, *, host: str | None = None, vcs: str | None = None, bundle_only: bool = False) -> tuple[int, str]:
-        with capture_log() as (out, err):
+        with capture_log(log.VERBOSE) as (out, err):
             code = main_push.run_push(UserConfig(self.found()), host=host, vcs=vcs, bundle_only=bundle_only)
         return code, out.getvalue() + err.getvalue()
 

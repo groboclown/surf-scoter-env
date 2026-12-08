@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest import mock
 
+from surf_scoter_lib import log
 from surf_scoter_lib.interactive import env_values
 from surf_scoter_lib.interactive.env_values import RESERVED, EnvValueErr, wait_env
 
@@ -80,7 +81,7 @@ class WaitEnvTest(InteractiveCase):
 
     def wait(self, timeout: float = 5.0, *, host: str | None = None, project: bool = True,
              running: bool = True) -> tuple[int, str, mock.MagicMock]:
-        with capture_log() as (out, err), \
+        with capture_log(log.VERBOSE) as (out, err), \
              mock.patch.object(env_values, "wait_for_container", return_value=running) as waited:
             code = wait_env(self.config(project=project), host, timeout)
         return code, out.getvalue() + err.getvalue(), waited
