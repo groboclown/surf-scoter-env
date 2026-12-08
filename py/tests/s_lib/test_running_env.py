@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test choosing a running environment, and waiting for its container."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -17,6 +15,8 @@ from surf_scoter_lib import running_env
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.running_env import choose_environment, wait_for_container
 from surf_scoter_lib.user_config import Echo, UserConfig
+
+from ..log_capture import capture_log
 
 # `docker inspect-container`, played from a script: each call takes the next
 # `[exit code, output]` from the file named by STEPS, recording the call.
@@ -58,8 +58,7 @@ class ChooseTest(unittest.TestCase):
 
     def choose(self, envs: ActiveEnvironmentSet, host: str | None = None, *,
                project: bool = True) -> tuple[str | None, str]:
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with capture_log() as (_, err):
             env = choose_environment(self.config(project=project), envs, host)
         return (None if env is None else env.host), err.getvalue()
 
@@ -109,10 +108,9 @@ class WaitTest(unittest.TestCase):
             "inspect-container": [*inspector, "{x:name}"],
             "image-logs": [sys.executable, "-c", "print('the log')"],
         }}}})
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with capture_log() as (out, err):
             ok = wait_for_container(config, "host", 30, echo=echo)
-        return ok, out.getvalue()
+        return ok, out.getvalue() + err.getvalue()
 
     def calls(self) -> int:
         return len(Path(os.environ["CALLS"]).read_text(encoding="utf-8"))

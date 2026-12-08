@@ -54,13 +54,13 @@ def gen_parser(
     parser = argparse.ArgumentParser(prog=cmd, description=description)
 
     if len(argv) < 3 or not os.path.isfile(argv[1]):
-        print("Must be run from the scoter script.")
+        log.error("Must be run from the scoter script.")
         return (None, [], parser)
 
     try:
         config = universal.read_universal(argv[1])
     except universal.UniversalErr as err:
-        print(f"{cmd}: {err}", file=sys.stderr)
+        log.error(cmd, err=err)
         return (None, [], parser)
 
     parser.add_argument(
@@ -76,7 +76,7 @@ class LogAction(argparse.Action):
 
     def __init__(self, option_strings: Sequence[str], dest: str, help: str) -> None:
         super().__init__(
-            ["--verbose", "--debug", "--trace"],
+            ["--silent", "--quiet", "--verbose", "--debug", "--trace"],
             dest, nargs=0, const=None, default=None, type=None,
             choices=None, required=False, help=help, metavar=None,
         )
@@ -92,11 +92,15 @@ class LogAction(argparse.Action):
         values: str | Sequence[Any] | None,
         option_string: str | None = None,
     ) -> None:
+        if option_string == "--silent":
+            log.set_level(log.NOTICE)
+        if option_string == "--quiet":
+            log.set_level(log.WARNING)
         if option_string == "--verbose":
-            log.set_level(log.INFO)
+            log.set_level(log.VERBOSE)
         elif option_string == "--debug":
             log.set_level(log.USER_DEBUG)
         elif option_string == "--trace":
             log.set_level(log.CONTRIB_DEBUG)
         else:
-            log.set_level(log.WARNING)
+            log.set_level(log.INFO)

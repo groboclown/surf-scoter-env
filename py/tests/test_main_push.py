@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the main_push script: your commits, bundled, and fetched in the dev container."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -14,6 +12,8 @@ from pathlib import Path
 import main_push
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
+
+from .log_capture import capture_log
 
 # Records its working directory and arguments in the file named by RECORD.
 # `bundle FILE` writes FILE (unless NO_FILE is set); `exec ...` prints OUTPUT
@@ -101,10 +101,9 @@ class PushTest(unittest.TestCase):
         return env
 
     def push(self, *, host: str | None = None, vcs: str | None = None, bundle_only: bool = False) -> tuple[int, str]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with capture_log() as (out, err):
             code = main_push.run_push(UserConfig(self.found()), host=host, vcs=vcs, bundle_only=bundle_only)
-        return code, out.getvalue()
+        return code, out.getvalue() + err.getvalue()
 
     def ran(self) -> list[list[str]]:
         if not self.record.exists():

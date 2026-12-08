@@ -1,8 +1,6 @@
 #SPDX:MIT
 """Test assembling the compose file: the rules, the layers, the findings and the policy."""
-import contextlib
 import copy
-import io
 import unittest
 from collections.abc import Sequence
 from typing import Any
@@ -11,6 +9,8 @@ from surf_scoter_lib import compose, log
 from surf_scoter_lib.compose import ComposeErr, Finding
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
+
+from ..log_capture import capture_log
 
 ENV_RULE = {
     "add": {"environment": {
@@ -573,10 +573,9 @@ class PolicyTest(unittest.TestCase):
             asked.append(prompt)
             return answer
 
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with capture_log(log.LEVEL[0]) as (out, err):
             result = compose.check_policy(findings, mode, accepted or set(), ask=ask, can_ask=lambda: terminal)
-        return result, err.getvalue(), asked
+        return result, err.getvalue() + out.getvalue(), asked
 
     def test_modes(self) -> None:
         self.assertEqual(self.check([], compose.MODE_STOP)[0], True)
@@ -584,13 +583,15 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("devices", out)
         self.assertFalse(self.check(self.FINDINGS, compose.MODE_STOP)[0])
-        ok, _, asked = self.check(self.FINDINGS, compose.MODE_PROMPT)
+        ok, out, asked = self.check(self.FINDINGS, compose.MODE_PROMPT)
         self.assertFalse(ok)
         self.assertEqual(len(asked), 1)
+        self.assertIn("devices", out)
         self.assertTrue(self.check(self.FINDINGS, compose.MODE_PROMPT, answer="y")[0])
         ok, out, asked = self.check(self.FINDINGS, compose.MODE_PROMPT, answer="y", terminal=False)
         self.assertFalse(ok)
         self.assertEqual(asked, [])
+        self.assertIn("no terminal", out)
 
     def test_warn_quiet_at_error_level(self) -> None:
         old = log.set_level(log.ERROR)

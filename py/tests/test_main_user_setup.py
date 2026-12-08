@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the main_user_setup script's ssh files, for a user who has none yet."""
-import contextlib
-import io
 import os
 import shutil
 import sys
@@ -12,6 +10,8 @@ from pathlib import Path
 import main_user_setup
 from surf_scoter_lib import fileutil
 from surf_scoter_lib.user_config import UserConfig
+
+from .log_capture import capture_log
 
 # Writes the key pair `-f` names, as ssh-keygen would.
 KEYGEN = "import sys; f = sys.argv[sys.argv.index('-f') + 1]; open(f, 'w').write('k'); open(f + '.pub', 'w').write('p')"
@@ -36,7 +36,7 @@ class FreshHomeTest(unittest.TestCase):
 
     def test_creates_the_ssh_files(self) -> None:
         """The key pair, an empty config and known hosts, in a new `~/.ssh` only you can read."""
-        with contextlib.redirect_stdout(io.StringIO()):
+        with capture_log():
             main_user_setup.gen_key_pair(self.config, interactive=main_user_setup.Interaction.DEFAULTS)
             main_user_setup.ensure_ssh_config(self.config, interactive=main_user_setup.Interaction.DEFAULTS)
             main_user_setup.ensure_ssh_known_hosts(self.config, interactive=main_user_setup.Interaction.DEFAULTS)

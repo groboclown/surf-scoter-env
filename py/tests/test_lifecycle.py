@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test `scoter unlock`, `lock`, `switch`, `review` and `init` (`pull.lifecycle`), with the real generator."""
-import contextlib
-import io
 import json
 import os
 import tempfile
@@ -15,6 +13,7 @@ from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, store
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR
+from .log_capture import capture_log
 from .test_main_pull_project_config import PROJECT_FILE, PullBase
 
 ONLY_LS = PROJECT_FILE.replace('  - {command: sh, args: ["-c", {any: {}}]}\n', "")
@@ -157,10 +156,9 @@ class LifecycleTest(LifecycleBase):
         # `scoter compose` shows the configuration in use, with its settings.
         suc = self.tmp / "compose-suc.json"
         suc.write_text(json.dumps(self.config().raw()), encoding="utf-8")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with capture_log() as (out, err):
             self.assertEqual(main_compose.main(["main_compose.py", str(suc), "compose", "show", "--full"]), 0)
-        shown = out.getvalue()
+        shown = out.getvalue() + err.getvalue()
         self.assertIn("Configuration: `default`, in use", shown)
         self.assertIn("Settings file: ", shown)
         self.assertIn("  gateway: envoy  ", shown)
@@ -187,7 +185,9 @@ class LifecycleTest(LifecycleBase):
                 self.lock()
         # A revert names the settings file among what it throws away.
         answers = iter([""])
-        self.assertEqual(lifecycle.revert(self.config(), ask=lambda _: next(answers), say=self.lines.append), 1)
+        self.assertEqual(lifecycle.revert(
+            self.config(), ask=lambda _: next(answers), ask_context=self.lines.append, say=self.lines.append,
+        ), 1)
         self.assertIn("  settings.yaml (beside the files)", self.lines)
         self.assertEqual(lifecycle.revert(self.config(), yes=True, say=self.lines.append), 0)
         self.assertEqual(self.in_use().settings_file, text)
@@ -209,10 +209,9 @@ class LifecycleTest(LifecycleBase):
         path = root / settings_file.FILE_NAME
         text = path.read_text(encoding="utf-8")
         self.assertTrue(text.startswith(settings_file.STARTER))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with capture_log() as (out, err):
             self.assertEqual(main_compose.main(["main_compose.py", self.suc(), "compose", "merge"]), 1)
-        self.assertIn("reviewed by `scoter lock`", out.getvalue())
+        self.assertIn("reviewed by `scoter lock`", out.getvalue() + err.getvalue())
         path.write_text("cpus: 2\n" + settings_file.split(text)[1], encoding="utf-8")  # type: ignore[operator]
         suggest(root / unlocked.FILES_DIR / "project.yaml", "{cpus: 5, shm-size: 1g}")
         self.assertEqual(self.lock(), 0, self.lines)
@@ -242,7 +241,9 @@ class LifecycleTest(LifecycleBase):
         root = lifecycle.unlock(self.config())
         (root / "files" / "env" / "Dockerfile").write_text("FROM scratch\nRUN edited\n", encoding="utf-8")
         answers = iter([""])
-        self.assertEqual(lifecycle.revert(self.config(), ask=lambda _: next(answers), say=self.lines.append), 1)
+        self.assertEqual(lifecycle.revert(
+            self.config(), ask=lambda _: next(answers), ask_context=self.lines.append, say=self.lines.append,
+        ), 1)
         self.assertIn("  env/Dockerfile", self.lines)
         self.assertIsNotNone(self.link().unlocked)  # type: ignore[union-attr]
         for bad in (self.project / "kept", self.state / "kept", self.unlocked_base / "kept"):

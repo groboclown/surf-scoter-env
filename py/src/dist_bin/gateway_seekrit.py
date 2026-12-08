@@ -24,7 +24,7 @@ import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from surf_scoter_lib import fileutil, gateway, universal
+from surf_scoter_lib import fileutil, gateway, log, universal
 from surf_scoter_lib.err import SurfScoterErr
 
 # The configuration's mode: the gateway runs as its own user, which must
@@ -231,7 +231,7 @@ def config_text(hosts: list[HostRule]) -> str:
 def main(argv: Sequence[str]) -> int:
     """CLI entrypoint."""
     if len(argv) != 3:
-        print(f"Usage: {argv[0] if argv else 'gateway_seekrit.py'} UNIVERSAL.json OUTPUT", file=sys.stderr)
+        log.error(f"Usage: {argv[0] if argv else 'gateway_seekrit.py'} UNIVERSAL.json OUTPUT")
         return EXIT_ERROR
     try:
         config = universal.read_universal(argv[1])
@@ -239,10 +239,10 @@ def main(argv: Sequence[str]) -> int:
         ports = gateway.setup_ports(config, gateway.GATEWAY_PORTS)
         tls_ports = gateway.setup_ports(config, gateway.GATEWAY_TLS_PORTS)
     except (OSError, ValueError, SurfScoterErr) as err:
-        print(f"{argv[0]}: {err}", file=sys.stderr)
+        log.error(argv[0], err=err)
         return EXIT_ERROR
     report, text = translate(rules, ports, tls_ports)
-    print(json.dumps(report.to_json()))
+    log.required(json.dumps(report.to_json()))
     if report.refused:
         return EXIT_REFUSED
     # What's written must be what was meant: it parses, as TOML, to the rules.

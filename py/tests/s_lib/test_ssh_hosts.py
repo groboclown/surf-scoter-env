@@ -1,6 +1,5 @@
 #SPDX:MIT
 """Test each environment's ssh entries (ticket #12)."""
-import contextlib
 import io
 import json
 import os
@@ -13,6 +12,8 @@ from pathlib import Path
 from surf_scoter_lib import fileutil, ssh_hosts
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
+
+from ..log_capture import capture_log
 
 # Records its arguments in the file named by its first argument.
 RECORDER = "import json, sys; open(sys.argv[1], 'a').write(json.dumps(sys.argv[2:]) + '\\n')"
@@ -127,7 +128,7 @@ class SshHostsTest(unittest.TestCase):
         self.assertFalse(ssh_hosts.release(self.config(mode="ask"), "scoter-a", ask=lambda _: "n"))
         stdin, sys.stdin = sys.stdin, io.StringIO()
         try:
-            with contextlib.redirect_stderr(io.StringIO()) as err:
+            with capture_log() as (_, err):
                 self.assertFalse(ssh_hosts.release(self.config(), "scoter-a"))
         finally:
             sys.stdin = stdin
@@ -136,7 +137,7 @@ class SshHostsTest(unittest.TestCase):
         # wouldn't be seen, so it isn't asked.
         stdin, sys.stdin = sys.stdin, _Terminal()
         try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with capture_log():
                 self.assertFalse(ssh_hosts.release(self.config(), "scoter-a"))
         finally:
             sys.stdin = stdin

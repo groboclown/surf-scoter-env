@@ -12,7 +12,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, review
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, log, review
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.pull import lifecycle, porcelain
 
@@ -40,7 +40,7 @@ def main(argv: Sequence[str]) -> int:
             allow_opaque=args.allow_opaque, keep_working_dir=args.keep_working_dir,
         ))
     except (OSError, SurfScoterErr) as err:
-        print(review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=review.clean_err)
         return 1
 
 

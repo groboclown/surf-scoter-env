@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test `scoter compose`: show, list, check, copy and diff."""
-import contextlib
-import io
 import json
 import unittest
 from pathlib import Path
@@ -11,6 +9,7 @@ from surf_scoter_lib import compose
 from surf_scoter_lib.user_config import UserConfig
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR, DistTest
+from .log_capture import capture_log
 
 
 @unittest.skipUnless(HAVE_GENERATOR, NEEDS_GENERATOR)
@@ -24,8 +23,7 @@ class ComposeCommandTest(DistTest):
     def run_compose(self, *args: str) -> tuple[int, str, str]:
         suc = self.tmp / "suc.json"
         suc.write_text(json.dumps(self.generate("--distribution-dir", str(self.dist))), encoding="utf-8")
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with capture_log() as (out, err):
             code = main_compose.main(["main_compose.py", str(suc), "compose", *args])
         return code, out.getvalue(), err.getvalue()
 

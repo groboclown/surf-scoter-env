@@ -21,7 +21,7 @@ files: the setup's `dev-env: runs: network-gateway-post-start` gives them.
 import os
 from pathlib import Path
 
-from . import fileutil
+from . import fileutil, log
 from .err import ConfigErr
 from .user_config import Capture, OnError, UserConfig
 
@@ -127,7 +127,7 @@ def post_start(config: UserConfig, universal: Path, container: str) -> bool:
     """Run the setup's `network-gateway-post-start`, if it has one; whether it worked."""
     if not config.has_run("dev-env", POST_START):
         return True
-    print("Starting the network gateway's post-start...")
+    log.info("Starting the network gateway's post-start...")
     res = config.run_command(
         "dev-env", POST_START,
         template={"universal": str(universal), "gateway-container": container},

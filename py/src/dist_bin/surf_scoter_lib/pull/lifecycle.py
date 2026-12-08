@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import fileutil, host_file, review, run_config, settings_file
+from .. import fileutil, host_file, log, review, run_config, settings_file
 from ..user_config import FoundProject, UserConfig
 from ..verified import configs, lookup, snapshot, store
 from ..verified.store import now_utc
@@ -175,7 +175,7 @@ def lock(
     options: porcelain.Options,
     *,
     keep: Path | None = None,
-    say: Callable[[str], None] = print,
+    say: Callable[[str], None] = log.info,
     review_with: Callable[[UserConfig, str, Path], int] = porcelain.run_reviewer,
 ) -> int:
     """Review the unlocked copy, store it, and remove (or keep) the copy; 0 when it was approved."""
@@ -201,8 +201,9 @@ def revert(
     *,
     keep: Path | None = None,
     yes: bool = False,
-    ask: Callable[[str], str] = input,
-    say: Callable[[str], None] = print,
+    ask: Callable[[str], str] = log.ask,
+    ask_context: Callable[[str], None] = log.ask_context,
+    say: Callable[[str], None] = log.info,
 ) -> int:
     """Throw the edits away, and go back to the configuration unlocked from; 0 when it did."""
     ctx = context(config)
@@ -234,9 +235,9 @@ def revert(
         say(f"Your unlocked copy can't be compared ({review.clean(str(err))}).")
         changed = ["(everything in it)"]
     if changed and not yes:
-        say("These files differ from the configuration you unlocked, and will be thrown away:")
+        ask_context("These files differ from the configuration you unlocked, and will be thrown away:")
         for path in changed:
-            say(f"  {review.clean(path)}")
+            ask_context(f"  {review.clean(path)}")
         try:
             answer = ask("Throw them away?  Type `yes`; Enter keeps them: ")
         except EOFError:
@@ -296,7 +297,7 @@ def review_in_use(
     config: UserConfig,
     options: porcelain.Options,
     *,
-    say: Callable[[str], None] = print,
+    say: Callable[[str], None] = log.info,
     review_with: Callable[[UserConfig, str, Path], int] = porcelain.run_reviewer,
 ) -> int:
     """Review the configuration in use again; 0 when it was approved (VER-20, VER-41)."""
@@ -318,7 +319,7 @@ def review_in_use(
 # init
 
 
-def init(config: UserConfig, name: str | None = None, *, say: Callable[[str], None] = print) -> int:
+def init(config: UserConfig, name: str | None = None, *, say: Callable[[str], None] = log.info) -> int:
     """Start a configuration from a template, for a project with no files of its own."""
     ctx = context(config, start_ok=True)
     files_name = config.optional_value("scoter", "project-files-dir")

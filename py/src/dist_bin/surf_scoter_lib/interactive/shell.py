@@ -95,6 +95,9 @@ def prompt_lines(output: Output) -> Iterator[Line]:
 
     Ctrl-C at the prompt drops the line being typed; it doesn't end the session.
     """
+    # Note: this skips the use of the 'log' module.  For the purposes of the
+    #       interactive shell, that's fine.  Future People may disagree, and can
+    #       come up with an alternative approach.
     while True:
         try:
             text = input(PROMPT)

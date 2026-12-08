@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the main_kill script."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -13,6 +11,8 @@ from pathlib import Path
 import main_kill
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
+
+from .log_capture import capture_log
 
 # Records its arguments in the file named by RECORD, and exits with EXIT (0 by default).
 RECORDER = (
@@ -87,8 +87,7 @@ class KillTest(unittest.TestCase):
     def kill(self, *, host: str | None = None, fetch: str | None = None,
              clean: main_kill.Clean = main_kill.Clean.NOTHING,
              project: bool = True) -> tuple[int, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with capture_log() as (out, err):
             code = main_kill.run_kill(
                 UserConfig(self.suc(project=project)), host=host, fetch_branch=fetch, clean=clean,
             )

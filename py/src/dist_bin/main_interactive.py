@@ -14,7 +14,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, log
 from surf_scoter_lib.interactive import run_interactive
 
 
@@ -45,7 +45,7 @@ def main(argv: Sequence[str]) -> int:
     )
     args = parser.parse_args(argv)
     if args.init is not None and not args.init.is_file():
-        print(f"{args.init}: no such file.", file=sys.stderr)
+        log.error(f"{args.init}: no such file.")
         return 1
     return run_interactive(config, init=args.init, host=args.host)
 

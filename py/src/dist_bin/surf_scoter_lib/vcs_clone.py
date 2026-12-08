@@ -19,11 +19,10 @@ which would read the clone's configuration and run its hooks (FILE-1).
 """
 import os
 import re
-import sys
 from pathlib import Path
 from subprocess import SubprocessError  # nosec B404  # We know the security implications
 
-from . import compose, defaults, fetch_review, fileutil, review, vcs_files
+from . import compose, defaults, fetch_review, fileutil, log, review, vcs_files
 from .err import ConfigErr, SurfScoterErr
 from .user_config import Capture, OnError, UserConfig
 
@@ -115,10 +114,9 @@ def refresh_bundle(config: UserConfig, vcs: str, setup_dir: Path) -> bool:
         template={"bundle": str(temp)},
     )
     if res.returncode != 0 or not temp.is_file():
-        print(
+        log.error(
             "Couldn't bundle your project's branches (an empty repository has none); "
             "the project's clone won't get your newer commits this run.",
-            file=sys.stderr,
         )
         fileutil.rm(temp)
         return False
@@ -162,41 +160,41 @@ def fetch_changes(
     if branch is not None:
         problem = branch_name_problem(branch)
         if problem:
-            print(f"Can't fetch {branch!a}: {problem}.", file=sys.stderr)
+            log.error(f"Can't fetch {branch!a}: {problem}.")
             return False
     try:
         section = vcs or config.get_vcs_section()
     except SurfScoterErr as err:
-        print(f"Can't fetch: {err}", file=sys.stderr)
+        log.error("Can't fetch", err=err)
         return False
     if section is None or not project_clone_dir or not project_dir:
-        print("Can't fetch: the project has no version control system, or no clone.", file=sys.stderr)
+        log.error("Can't fetch: the project has no version control system, or no clone.")
         return False
     run = FETCH_ALL_RUN if branch is None else FETCH_ONE_RUN
     if not config.has_run(section, run):
-        print(f"Can't fetch: `{section}` has no `runs: {run}`, so it can't fetch from the clone.", file=sys.stderr)
+        log.error(f"Can't fetch: `{section}` has no `runs: {run}`, so it can't fetch from the clone.")
         return False
     root = config.active_location("vcs-root") or Path(project_dir)
-    print(f"Fetching {branch or 'every branch'} from the project clone into {root}...")
+    log.info(f"Fetching {branch or 'every branch'} from the project clone into {root}...")
     try:
         res = config.run_command(
             section, run, cwd=Path(root), on_error=OnError.RETURN, capture=Capture.NONE,
             template={"project-clone-dir": project_clone_dir, "branch": branch or ""},
         )
     except (OSError, SubprocessError, SurfScoterErr) as err:
-        print(f"Couldn't fetch: {err}", file=sys.stderr)
+        log.error("Couldn't fetch", err=err)
         return False
     if res.returncode != 0:
-        print("Couldn't fetch the project clone's changes.", file=sys.stderr)
+        log.error("Couldn't fetch the project clone's changes.")
         return False
     if branch is not None:
         report_changes(config, section, Path(root), branch)
-    print(f"Fetched.  Review them before you merge them: `scoter fetch --show {branch or 'BRANCH'}`.")
+    log.info(f"Fetched.  Review them before you merge them: `scoter fetch --show {branch or 'BRANCH'}`.")
     hint = vcs_hint(config, section, FETCHED_HINT, branch)
     if hint:
-        print(hint)
+        log.info(hint)
     if branch is None:
-        print("Fetch a branch by name (`scoter fetch BRANCH`) to have its riskier changes pointed out.")
+        log.info("Fetch a branch by name (`scoter fetch BRANCH`) to have its riskier changes pointed out.")
     return True
 
 
@@ -220,15 +218,15 @@ def report_changes(config: UserConfig, vcs: str, root: Path, branch: str) -> boo
     the fetch stands either way (FILE-5).
     """
     if not config.has_run(vcs, CHANGED_FILES_RUN):
-        print(f"`{vcs}` has no `runs: {CHANGED_FILES_RUN}`, so the riskier changes can't be pointed out: read them all.")
+        log.info(f"`{vcs}` has no `runs: {CHANGED_FILES_RUN}`, so the riskier changes can't be pointed out: read them all.")
         return False
     try:
         changes = vcs_files.changed_files(config, vcs, root, branch)
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't list the files {branch} changes, so read them all: {err}", file=sys.stderr)
+        log.error(f"Couldn't list the files {branch} changes, so read them all", err=err)
         return False
     for line in fetch_review.report(changes, fetch_review.review_paths(config), branch):
-        print(line)
+        log.info(line)
     return True
 
 
@@ -236,10 +234,10 @@ def show_changes(config: UserConfig, *, project_dir: str, branch: str, vcs: str)
     """Show what the fetched `branch` would bring, with the VCS's `show-fetch-changes`; False if it couldn't."""
     problem = branch_name_problem(branch)
     if problem:
-        print(f"Can't show {branch!a}: {problem}.", file=sys.stderr)
+        log.error(f"Can't show {branch!a}: {problem}.")
         return False
     if not config.has_run(vcs, SHOW_RUN):
-        print(f"Can't show the changes: `{vcs}` has no `runs: {SHOW_RUN}`.", file=sys.stderr)
+        log.error(f"Can't show the changes: `{vcs}` has no `runs: {SHOW_RUN}`.")
         return False
     root = config.active_location("vcs-root") or Path(project_dir)
     try:
@@ -248,7 +246,7 @@ def show_changes(config: UserConfig, *, project_dir: str, branch: str, vcs: str)
             template={"branch": branch},
         )
     except (OSError, SubprocessError, SurfScoterErr) as err:
-        print(f"Couldn't show the changes: {err}", file=sys.stderr)
+        log.error("Couldn't show the changes", err=err)
         return False
     return res.returncode == 0
 
@@ -268,13 +266,13 @@ def fetch_in_container(config: UserConfig, vcs: str, *, container: str, user: st
         return None
     mount = config.dev_container_mounts().get("project-clone")
     if mount is None or not compose.is_container_path(mount):
-        print(f"Can't fetch in the container: its `mounts: project-clone` isn't a plain path: {mount!a}", file=sys.stderr)
+        log.error(f"Can't fetch in the container: its `mounts: project-clone` isn't a plain path: {mount!a}")
         return False
     for what, name in (("container", container), ("user", user)):
         if not CONTAINER_NAME.fullmatch(name):
-            print(f"Can't fetch in the container: its {what} {name!a} isn't a plain name.", file=sys.stderr)
+            log.error(f"Can't fetch in the container: its {what} {name!a} isn't a plain name.")
             return False
-    print(f"Fetching your commits into the clone in {container}...")
+    log.info(f"Fetching your commits into the clone in {container}...")
     try:
         res = config.run_command(
             "docker", "exec-as", on_error=OnError.RETURN, capture=Capture.BOTH,
@@ -282,13 +280,13 @@ def fetch_in_container(config: UserConfig, vcs: str, *, container: str, user: st
             extra_args=command, timeout=CONTAINER_FETCH_TIMEOUT_SECONDS,
         )
     except (OSError, SubprocessError, SurfScoterErr) as err:
-        print(f"Couldn't fetch in the container: {err}", file=sys.stderr)
+        log.error("Couldn't fetch in the container", err=err)
         return False
     for stream in (res.stdout, res.stderr):
         for line in (stream or b"").decode("utf-8", "replace").splitlines():
             if line.strip():
-                print(f"  {review.clean(line)}")
+                log.info(f"  {review.clean(line)}")
     if res.returncode != 0:
-        print(f"Couldn't fetch in the container (exit {res.returncode}).", file=sys.stderr)
+        log.error(f"Couldn't fetch in the container (exit {res.returncode}).")
         return False
     return True

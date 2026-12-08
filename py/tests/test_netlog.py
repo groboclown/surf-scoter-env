@@ -1,14 +1,14 @@
 #SPDX:MIT
 """Test reading the network gateway's log (`scoter netlog`)."""
 import datetime
-import io
 import json
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 import main_netlog
 from surf_scoter_lib import UserConfig, netlog
+
+from .log_capture import capture_log
 
 # Squid's own lines, as its container logs them (startup messages too).
 SQUID_LOG = """\
@@ -243,11 +243,10 @@ class FollowTest(unittest.TestCase):
             if next(sleeps, None) is None:
                 raise KeyboardInterrupt
 
-        out = io.StringIO()
         with (
             mock.patch.object(main_netlog, "_log_lines", side_effect=reads),
             mock.patch.object(main_netlog.time, "sleep", side_effect=sleep),
-            redirect_stdout(out),
+            capture_log() as (out, _),
             self.assertRaises(KeyboardInterrupt),
         ):
             main_netlog._follow_poll(UserConfig({}), "c", netlog.parse_seekrit, True)

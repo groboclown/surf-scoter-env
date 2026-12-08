@@ -1,13 +1,12 @@
 #SPDX:MIT
 """Test the built-in values from the running environment, and waiting for it."""
-import contextlib
-import io
 from pathlib import Path
 from unittest import mock
 
 from surf_scoter_lib.interactive import env_values
 from surf_scoter_lib.interactive.env_values import RESERVED, EnvValueErr, wait_env
 
+from ...log_capture import capture_log
 from .helper import HOST, InteractiveCase
 
 
@@ -15,8 +14,7 @@ class EnvValuesTest(InteractiveCase):
     """`env_values`."""
 
     def values(self, names: set[str], *, host: str | None = None) -> tuple[dict[str, str] | None, str]:
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with capture_log() as (_, err):
             try:
                 found: dict[str, str] | None = env_values.env_values(self.config(), host, names)
             except EnvValueErr as caught:
@@ -82,11 +80,10 @@ class WaitEnvTest(InteractiveCase):
 
     def wait(self, timeout: float = 5.0, *, host: str | None = None, project: bool = True,
              running: bool = True) -> tuple[int, str, mock.MagicMock]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+        with capture_log() as (out, err), \
              mock.patch.object(env_values, "wait_for_container", return_value=running) as waited:
             code = wait_env(self.config(project=project), host, timeout)
-        return code, out.getvalue(), waited
+        return code, out.getvalue() + err.getvalue(), waited
 
     def test_running(self) -> None:
         """A whole record and a running container."""

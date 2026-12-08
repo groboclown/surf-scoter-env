@@ -27,6 +27,7 @@ from surf_scoter_lib import (
     UserConfig,
     gen_parser,
     generator,
+    log,
     run_config,
     vcs_clone,
 )
@@ -68,9 +69,8 @@ def find_source(config: UserConfig, host: str | None, stage: Stage, tmp: Callabl
     if env is None:
         return None
     if not env.suc or not env.project_clone_dir:
-        print(
+        log.error(
             f"{env.host} is still being built by `scoter run`; fetch once it's running.",
-            file=sys.stderr,
         )
         return None
     # The configuration it ran with, so the clone and the VCS are the run's (FILE-11).
@@ -80,10 +80,9 @@ def find_source(config: UserConfig, host: str | None, stage: Stage, tmp: Callabl
 def _staged_source(config: UserConfig, project: str, stage: Stage, tmp: Callable[[], Path]) -> Source | None:
     staged = stage(config, tmp())
     if staged is None:
-        print(
+        log.error(
             "No environment is running for this project, and it has no configuration to find "
             "its clone by: there's nothing to fetch.",
-            file=sys.stderr,
         )
         return None
     staged_config, _ = staged
@@ -104,10 +103,10 @@ def run_fetch(
     for branch in branches:
         problem = vcs_clone.branch_name_problem(branch)
         if problem:
-            print(f"Can't fetch {branch!a}: {problem}.", file=sys.stderr)
+            log.error(f"Can't fetch {branch!a}: {problem}.")
             return 1
     if show and not branches:
-        print("--show needs the branches to show.", file=sys.stderr)
+        log.error("--show needs the branches to show.")
         return 1
     with contextlib.ExitStack() as stack:
 
@@ -122,15 +121,15 @@ def run_fetch(
                 return 1
             section = vcs_clone.vcs_section(source.config, vcs)
             if section is None:
-                print("The project has no version control system to fetch with.", file=sys.stderr)
+                log.error("The project has no version control system to fetch with.")
                 return 1
             clone = Path(source.project_clone_dir)
             vcs_clone.check_real_dir(clone)
             if not clone.is_dir():
-                print(f"There's no project clone at {clone}: `scoter run` makes it.", file=sys.stderr)
+                log.error(f"There's no project clone at {clone}: `scoter run` makes it.")
                 return 1
         except (OSError, SurfScoterErr) as err:
-            print(f"Can't fetch: {err}", file=sys.stderr)
+            log.error("Can't fetch", err=err)
             return 1
         for branch in branches or [None]:
             if not vcs_clone.fetch_changes(

@@ -35,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, compose, gen_parser, generator, review, run_config
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, compose, gen_parser, generator, log, review, run_config
 from surf_scoter_lib import settings_file as settings
 from surf_scoter_lib.err import ConfigErr, SurfScoterErr
 from surf_scoter_lib.pull import lifecycle, porcelain, workdir
@@ -49,24 +49,24 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}")
 
 def _print_findings(findings: Sequence[compose.Finding], accepted: set[str]) -> None:
     if not findings:
-        print("Findings: none")
+        log.required("Findings: none")
         return
-    print("Findings:")
+    log.required("Findings:")
     for finding in sorted(findings, key=lambda f: -f.level):
         note = " (accepted)" if finding.risk in accepted and finding.level < compose.BLOCKED else ""
-        print(f"  * {finding}{note}")
+        log.required(f"  * {finding}{note}")
 
 
 def show(config: UserConfig, args: argparse.Namespace) -> int:
     """The variants chosen, where each came from, the findings, and the document."""
     sources = compose.Sources.of(config)
     assembly = compose.assemble(config, args.features)
-    print(f"Frame: {sources.frame.file}")
+    log.required(f"Frame: {sources.frame.file}")
     own = settings.file_of(config)
     roles = settings.contents(config).get("roles") or {}
     if own:
-        print(f"Settings file: {own}")
-    print("Role variants (dev-env: role-variants" + (", and your settings file's roles" if roles else "") + "):")
+        log.required(f"Settings file: {own}")
+    log.required("Role variants (dev-env: role-variants" + (", and your settings file's roles" if roles else "") + "):")
     for role, variant in sorted(sources.variants.items()):
         notes = []
         if variant.shadows:
@@ -76,23 +76,23 @@ def show(config: UserConfig, args: argparse.Namespace) -> int:
         if role in roles:
             notes.insert(0, "your settings file's")
         extra = f"  ({'; '.join(notes)})" if notes else ""
-        print(f"  {role}: {variant.name}  {variant.file}{extra}")
+        log.required(f"  {role}: {variant.name}  {variant.file}{extra}")
     if assembly.features:
-        print("Features: " + ", ".join(assembly.features))
+        log.required("Features: " + ", ".join(assembly.features))
     if assembly.suggestions:
-        print("The project's suggestions (`scoter compose merge` merges them again):")
+        log.required("The project's suggestions (`scoter compose merge` merges them again):")
         for suggestion in assembly.suggestions:
-            print(f"  * {review.clean(str(suggestion))}")
+            log.required(f"  * {review.clean(str(suggestion))}")
     for warning in assembly.warnings:
-        print(f"Warning: {warning}")
+        log.warning(f"Warning: {warning}")
     _print_findings(assembly.findings, compose.accepted_risks(config))
     text = json.dumps(assembly.document, indent=2) + "\n"
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
-        print(f"Wrote the compose document, with its `${{run:NAME}}` values, to {args.output}")
+        log.info(f"Wrote the compose document, with its `${{run:NAME}}` values, to {args.output}")
     elif args.full:
-        print("Compose document (`scoter run` fills in the `${run:NAME}` values):")
-        sys.stdout.write(text)
+        log.required("Compose document (`scoter run` fills in the `${run:NAME}` values):")
+        log.required_raw(text)
     return 0
 
 
@@ -100,7 +100,7 @@ def list_sources(config: UserConfig, _args: argparse.Namespace) -> int:
     """Every variant and feature on the search path."""
     sources = compose.Sources.of(config)
     chosen = {role: v.name for role, v in sources.variants.items()}
-    print("Searched: " + ", ".join(sources.search))
+    log.required("Searched: " + ", ".join(sources.search))
 
     def line(entry: Mapping[str, Any], mark: str) -> str:
         notes = []
@@ -116,13 +116,13 @@ def list_sources(config: UserConfig, _args: argparse.Namespace) -> int:
 
     variants = sources.available.get("variants") or {}
     for role in sorted(variants):
-        print(f"{role}:")
+        log.required(f"{role}:")
         for entry in variants[role]:
-            print(line(entry, "*" if chosen.get(role) == entry.get("name") else " "))
-    print("features:")
+            log.required(line(entry, "*" if chosen.get(role) == entry.get("name") else " "))
+    log.required("features:")
     for entry in sources.available.get("features") or []:
-        print(line(entry, " "))
-    print("(* chosen by `dev-env: role-variants`)")
+        log.required(line(entry, " "))
+    log.required("(* chosen by `dev-env: role-variants`)")
     return 0
 
 
@@ -130,10 +130,10 @@ def check(config: UserConfig, args: argparse.Namespace) -> int:
     """The policy check alone."""
     assembly = compose.assemble(config, args.features)
     for warning in assembly.warnings:
-        print(f"Warning: {warning}", file=sys.stderr)
+        log.warning(f"Warning: {warning}")
     mode = compose.policy_mode(config, args.policy_mode)
     if compose.check_policy(assembly.findings, mode, compose.accepted_risks(config)):
-        print("The compose file passes the policy check.")
+        log.info("The compose file passes the policy check.")
         return 0
     return 1
 
@@ -164,16 +164,16 @@ def copy(config: UserConfig, args: argparse.Namespace) -> int:
     search = _search(config)
     target = search[0] / rel
     if target.exists():
-        print(f"{target} is already there; `scoter compose diff {args.name}` compares it.", file=sys.stderr)
+        log.error(f"{target} is already there; `scoter compose diff {args.name}` compares it.")
         return 1
     source = next((d / rel for d in search[1:] if (d / rel).is_file()), None)
     if source is None:
-        print(f"No {rel} to copy in {', '.join(str(d) for d in search[1:])}", file=sys.stderr)
+        log.error(f"No {rel} to copy in {', '.join(str(d) for d in search[1:])}")
         return 1
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, target)
     shutil.copyfile(source, Path(str(target) + BASE_SUFFIX))
-    print(f"Copied {source} to {target}; change it there.  It's used in place of the original from now on.")
+    log.info(f"Copied {source} to {target}; change it there.  It's used in place of the original from now on.")
     return 0
 
 
@@ -187,23 +187,23 @@ def diff(config: UserConfig, args: argparse.Namespace) -> int:
     search = _search(config)
     mine = next((d / rel for d in search if (d / rel).is_file()), None)
     if mine is None:
-        print(f"No {rel} in {', '.join(str(d) for d in search)}", file=sys.stderr)
+        log.error(f"No {rel} in {', '.join(str(d) for d in search)}")
         return 1
     index = next(i for i, d in enumerate(search) if (d / rel) == mine)
     shadowed = next((d / rel for d in search[index + 1:] if (d / rel).is_file()), None)
     base = Path(str(mine) + BASE_SUFFIX)
     if not base.is_file():
-        print(f"{mine} has no {base.name}: it's your own, not a copy.", file=sys.stderr)
+        log.error(f"{mine} has no {base.name}: it's your own, not a copy.")
         return 1
     theirs = _lines(shadowed) if shadowed else []
-    print(f"Changed in {shadowed or 'the original (now gone)'} since you copied it:")
-    sys.stdout.writelines(difflib.unified_diff(_lines(base), theirs, str(base), str(shadowed or "(gone)")))
-    print(f"\nYour changes in {mine}:")
-    sys.stdout.writelines(difflib.unified_diff(_lines(base), _lines(mine), str(base), str(mine)))
+    log.required(f"Changed in {shadowed or 'the original (now gone)'} since you copied it:")
+    log.required_lines_raw(difflib.unified_diff(_lines(base), theirs, str(base), str(shadowed or "(gone)")))
+    log.required(f"\nYour changes in {mine}:")
+    log.required_lines_raw(difflib.unified_diff(_lines(base), _lines(mine), str(base), str(mine)))
     if theirs == _lines(base):
-        print("\nThe original hasn't changed since you copied it.")
+        log.required("\nThe original hasn't changed since you copied it.")
     else:
-        print(f"\nOnce your copy has the changes you want, copy {shadowed} over {base.name} to mark it current.")
+        log.required(f"\nOnce your copy has the changes you want, copy {shadowed} over {base.name} to mark it current.")
     return 0
 
 
@@ -243,11 +243,11 @@ def main(argv: Sequence[str]) -> int:
                 staged = run_config.stage_in_use(config, Path(tmp), generate=generator.run)
                 if staged is not None:
                     config, what = staged
-                    print(f"Configuration: {what}")
+                    log.info(f"Configuration: {what}")
                 return ACTIONS[args.action](config, args)
         return ACTIONS[args.action](config, args)
     except (ConfigErr, SurfScoterErr) as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return 1
 
 

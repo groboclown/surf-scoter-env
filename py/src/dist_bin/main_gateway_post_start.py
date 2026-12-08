@@ -17,6 +17,7 @@ from surf_scoter_lib import (
     UserConfig,
     gateway_start,
     gen_parser,
+    log,
 )
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
@@ -32,27 +33,27 @@ def run_post_start(config: UserConfig, host: str | None) -> int:
         file = config.require_path("scoter", "running-envs")
         env = choose_environment(config, ActiveEnvironmentSet.read(file), host)
     except SurfScoterErr as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return 1
     if env is None:
         return 1
     if not env.suc:
-        print(f"{env.host} is only reserved: it has no gateway yet.", file=sys.stderr)
+        log.error(f"{env.host} is only reserved: it has no gateway yet.")
         return 1
     # The configuration the environment runs, as scoter-host has it.
     recorded = UserConfig(env.suc)
     state_dir = recorded.optional_path("scoter", "state-dir")
     universal = None if state_dir is None else state_dir / SUC_COPY_DIR / env.host / SUC_COPY_FILE
     if universal is None or not universal.is_file():
-        print(f"{env.host}'s configuration is gone; is its `scoter run` still running?", file=sys.stderr)
+        log.error(f"{env.host}'s configuration is gone; is its `scoter run` still running?")
         return 1
     if not recorded.has_run("dev-env", gateway_start.POST_START):
-        print(f"{env.host}'s gateway has no post-start; there's nothing to do.")
+        log.info(f"{env.host}'s gateway has no post-start; there's nothing to do.")
         return 0
     if not gateway_start.post_start(recorded, universal, env.network_gateway_name):
-        print("The network gateway's post-start failed.", file=sys.stderr)
+        log.error("The network gateway's post-start failed.")
         return 1
-    print(f"Ran {env.host}'s network gateway post-start.")
+    log.info(f"Ran {env.host}'s network gateway post-start.")
     return 0
 
 

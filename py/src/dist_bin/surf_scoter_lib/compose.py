@@ -27,7 +27,6 @@ import json
 import math
 import os
 import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1207,15 +1206,16 @@ def check_policy(
     mode: str,
     accepted: set[str],
     *,
-    ask: Callable[[str], str] = input,
+    ask: Callable[[str], str] = log.ask,
     can_ask: Callable[[], bool] = argutil.can_ask,
+    ask_context: Callable[[str], None] = log.ask_context,
 ) -> bool:
     """Whether to go on, given the findings: a blocked one never; the rest as `mode` says."""
     refused = [f for f in findings if f.level >= BLOCKED]
     if refused:
-        print("These are never allowed, so the environment won't start:", file=sys.stderr)
+        log.error("These are never allowed, so the environment won't start:")
         for finding in refused:
-            print(f"  * {finding}", file=sys.stderr)
+            log.error(f"  * {finding}")
         return False
     open_findings = sorted(
         (f for f in findings if f.risk not in accepted and f.level > NO_RISK),
@@ -1228,15 +1228,15 @@ def check_policy(
         log.warning(f"The dev environment's compose file takes these risks:\n{lines}")
         return True
     if mode == MODE_STOP:
-        print(
+        log.error(
             f"The dev environment's compose file takes these risks, so it won't start "
             f"(`{SECTION}: values: policy-mode` is `stop`):\n{lines}",
-            file=sys.stderr,
         )
         return False
-    print(f"The dev environment's compose file takes these risks:\n{lines}", file=sys.stderr)
     if not can_ask():
-        print("There's no terminal to ask whether to go on, so it won't start.", file=sys.stderr)
+        log.error(f"The dev environment's compose file takes these risks:\n{lines}")
+        log.error("There's no terminal to ask whether to go on, so it won't start.")
         return False
+    ask_context(f"The dev environment's compose file takes these risks:\n{lines}")
     answer = ask("Start it anyway? [y/N] ").strip().lower()
     return answer in ("y", "yes")

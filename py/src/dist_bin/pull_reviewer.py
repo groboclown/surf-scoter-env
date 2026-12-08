@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from surf_scoter_lib import UserConfig, review
+from surf_scoter_lib import UserConfig, log, review
 from surf_scoter_lib.argutil import can_ask
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.pull import reviewer
@@ -21,21 +21,20 @@ from surf_scoter_lib.pull import reviewer
 def main(argv: Sequence[str]) -> int:
     """CLI entrypoint."""
     if len(argv) != 4:
-        print("Usage: pull_reviewer.py UNIVERSAL WORKDIR-ID SESSION", file=sys.stderr)
+        log.error("Usage: pull_reviewer.py UNIVERSAL WORKDIR-ID SESSION")
         return 2
     if not can_ask():
-        print(
+        log.error(
             "The review needs a terminal for its input and output.  Automation provides its own "
-            "files; a person vets them with `scoter pull-project-config`.",
-            file=sys.stderr,
+            "files; a person vets them with `scoter pull-project-config`."
         )
         return 2
     try:
         decided = reviewer.review_working_dir(
-            UserConfig.read(Path(argv[1])), argv[2], Path(argv[3]), input, sys.stdout,
+            UserConfig.read(Path(argv[1])), argv[2], Path(argv[3]), log.ask, sys.stdout,
         )
     except (OSError, SurfScoterErr) as err:
-        print(review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=review.clean_err)
         return 1
     return 0 if decided.result == reviewer.APPROVE else 1
 

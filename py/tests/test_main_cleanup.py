@@ -1,6 +1,5 @@
 #SPDX:MIT
 """Test the main_cleanup script, and the cleanup library it uses."""
-import contextlib
 import datetime
 import io
 import os
@@ -16,6 +15,7 @@ from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import remove, store
 
+from .log_capture import capture_log
 from .test_main_remove import POSIX, StoreTest
 
 PREFIX = "local-surf-scoter/"
@@ -130,11 +130,10 @@ class CleanupTest(StoreTest):
         return sorted(env.host for env in envs.environs.values())
 
     def run_cleanup(self, **options: object) -> tuple[int, str]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with capture_log() as (out, err):
             # Outside any project, as `scoter cleanup` runs.
             code = main_cleanup.run_cleanup(self.config(outside=True), **options)  # type: ignore[arg-type]
-        return code, out.getvalue()
+        return code, out.getvalue() + err.getvalue()
 
     def test_nothing(self) -> None:
         """Nothing left behind: said so."""

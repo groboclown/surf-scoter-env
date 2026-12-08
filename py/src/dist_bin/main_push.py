@@ -14,11 +14,10 @@ branches).  The clone's working tree isn't touched: merge or rebase in the
 container.
 """
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TextIO
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, vcs_clone
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, log, vcs_clone
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.running_env import choose_environment
@@ -29,63 +28,63 @@ def run_push(config: UserConfig, *, host: str | None = None, vcs: str | None = N
     try:
         envs = ActiveEnvironmentSet.read(config.require_path("scoter", "running-envs"))
     except (OSError, SurfScoterErr) as err:
-        print(f"Can't push: {err}", file=sys.stderr)
+        log.error("Can't push", err=err)
         return 1
     env = choose_environment(config, envs, host)
     if env is None:
         return 1
     if not env.suc or not env.setup_dir:
-        print(f"{env.host} is still being built by `scoter run`, which gives it your commits as it starts.", file=sys.stderr)
+        log.error(f"{env.host} is still being built by `scoter run`, which gives it your commits as it starts.")
         return 1
     # The configuration it ran with: its repository, VCS and container.
     recorded = UserConfig(env.suc)
     try:
         section = vcs_clone.vcs_section(recorded, vcs)
         if section is None:
-            print("The project has no version control system to push with.", file=sys.stderr)
+            log.error("The project has no version control system to push with.")
             return 1
         if not recorded.has_run(section, "refresh-bundle"):
-            print(f"Can't push: `{section}` has no `runs: refresh-bundle`, so it can't bundle your commits.", file=sys.stderr)
+            log.error(f"Can't push: `{section}` has no `runs: refresh-bundle`, so it can't bundle your commits.")
             return 1
         setup_dir = Path(env.setup_dir)
         vcs_clone.check_real_dir(setup_dir)
         if not setup_dir.is_dir():
-            print(f"Can't push: {env.host}'s setup directory {setup_dir} is gone.", file=sys.stderr)
+            log.error(f"Can't push: {env.host}'s setup directory {setup_dir} is gone.")
             return 1
-        print(f"Bundling your branches for {env.host}...")
+        log.info(f"Bundling your branches for {env.host}...")
         if not vcs_clone.refresh_bundle(recorded, section, setup_dir):
             return 1
         if bundle_only:
-            print("Bundled.  Fetch them in the dev container's clone from the bundle yourself.")
+            log.info("Bundled.  Fetch them in the dev container's clone from the bundle yourself.")
             _hint(recorded, section, vcs_clone.BUNDLED_HINT)
             return 0
         fetched = vcs_clone.fetch_in_container(
             recorded, section, container=env.dev_env_name, user=env.dev_env_ssh_user,
         )
     except (OSError, SurfScoterErr) as err:
-        print(f"Can't push: {err}", file=sys.stderr)
+        log.error("Can't push", err=err)
         return 1
     if fetched is None:
-        print(
+        log.info(
             f"Bundled.  `{section}` has no `value-lists: container-fetch`: fetch them in the dev "
             "container's clone from the bundle yourself."
         )
         _hint(recorded, section, vcs_clone.BUNDLED_HINT)
         return 0
     if not fetched:
-        print("Your branches are bundled; fetch them in the dev container's clone from the bundle.", file=sys.stderr)
-        _hint(recorded, section, vcs_clone.BUNDLED_HINT, sys.stderr)
+        log.error("Your branches are bundled; fetch them in the dev container's clone from the bundle.")
+        _hint(recorded, section, vcs_clone.BUNDLED_HINT, log.error)
         return 1
-    print("Pushed.  The dev container's clone has your commits, beside its own; merge or rebase them there.")
+    log.info("Pushed.  The dev container's clone has your commits, beside its own; merge or rebase them there.")
     _hint(recorded, section, vcs_clone.PUSHED_HINT)
     return 0
 
 
-def _hint(config: UserConfig, vcs: str, key: str, out: TextIO | None = None) -> None:
-    """Print the VCS's instructions `key`, if it gives any, to `out` (standard output by default)."""
+def _hint(config: UserConfig, vcs: str, key: str, emit: Callable[[str], None] = log.info) -> None:
+    """Show the VCS's instructions `key`, if it gives any, with `emit` (`log.info` by default)."""
     hint = vcs_clone.vcs_hint(config, vcs, key)
     if hint:
-        print(hint, file=out)
+        emit(hint)
 
 
 def main(argv: Sequence[str]) -> int:

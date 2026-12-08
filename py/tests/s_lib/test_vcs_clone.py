@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the vcs_clone module: the clone's checks, the bundle, and fetching back."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -14,6 +12,8 @@ from pathlib import Path
 from surf_scoter_lib import vcs_clone
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
+
+from ..log_capture import capture_log
 
 # Records its working directory and arguments in the file named by RECORD,
 # writes the file after `bundle` (unless NO_FILE is set), and exits with EXIT.
@@ -129,8 +129,7 @@ class RefreshBundleTest(TempTest):
         self.runs = {"refresh-bundle": [sys.executable, "-c", RECORDER, "bundle", "{x:bundle}"]}
 
     def refresh(self, runs: dict[str, list[str]]) -> tuple[bool, str]:
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with capture_log() as (_, err):
             done = vcs_clone.refresh_bundle(self.config(runs), "git-vcs", self.setup)
         return done, err.getvalue()
 
@@ -165,13 +164,12 @@ class FetchChangesTest(TempTest):
     """Fetching from the clone, in your repository."""
 
     def fetch(self, config: UserConfig, branch: str = "feature", clone: str | None = None) -> tuple[bool, str]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with capture_log() as (out, err):
             done = vcs_clone.fetch_changes(
                 config, project_clone_dir=str(self.clone) if clone is None else clone,
                 project_dir=str(self.repo), branch=branch,
             )
-        return done, out.getvalue()
+        return done, out.getvalue() + err.getvalue()
 
     def test_fetch(self) -> None:
         """It runs in the repository, naming the clone and the branch."""

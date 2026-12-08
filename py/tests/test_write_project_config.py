@@ -22,7 +22,9 @@ class PushTest(LifecycleBase):
         self.assertEqual(self.lock(), 0, self.lines)
 
     def write_config(self, *, yes: bool = True, answer: str = "") -> int:
-        return write_project_config.run(self.config(), yes=yes, ask=lambda _: answer, say=self.lines.append)
+        return write_project_config.run(
+            self.config(), yes=yes, ask=lambda _: answer, ask_context=self.lines.append, say=self.lines.append,
+        )
 
     def test_nothing_then_push(self) -> None:
         """Nothing to push at first; after an edit, the patch, the write, and the base moved."""

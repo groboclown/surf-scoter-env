@@ -40,6 +40,7 @@ import subprocess  # nosec: B404  # Runs the setup's git, as a list.
 import sys
 from collections.abc import Sequence
 
+from surf_scoter_lib import log
 from surf_scoter_lib.vcs_files import (
     CHANGES_SCHEMA,
     FILES_SCHEMA,
@@ -215,7 +216,7 @@ def main(argv: Sequence[str]) -> int:
     args = list(argv[1:])
     counts = {"list-files": 5, "show-file": 5, "file-status": 6, "changed-files": 5}
     if len(args) < 2 or counts.get(args[1]) != len(args):
-        print(USAGE, file=sys.stderr)
+        log.error(USAGE)
         return 2
     git, action = args[0], args[1]
     try:
@@ -225,9 +226,9 @@ def main(argv: Sequence[str]) -> int:
         actions = {"list-files": list_files, "file-status": file_status, "changed-files": changed_files}
         report = actions[action](git, *args[2:])
     except (HandlerErr, OSError, ValueError) as err:
-        print(f"vcs_git_files.py: {err}", file=sys.stderr)
+        log.error("vcs_git_files.py", err=err)
         return 1
-    print(json.dumps(report, sort_keys=True, ensure_ascii=True))
+    log.required(json.dumps(report, sort_keys=True, ensure_ascii=True))
     return 0
 
 

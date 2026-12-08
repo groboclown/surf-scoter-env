@@ -18,7 +18,7 @@ import re
 import sys
 from collections.abc import Sequence
 
-from surf_scoter_lib import fileutil, gateway, universal
+from surf_scoter_lib import fileutil, gateway, log, universal
 from surf_scoter_lib.err import SurfScoterErr
 
 # The ports Squid's own configuration lets CONNECT reach (`SSL_ports` in
@@ -109,17 +109,17 @@ def translate(rules: list[gateway.Rule], ports: frozenset[int]) -> tuple[gateway
 def main(argv: Sequence[str]) -> int:
     """CLI entrypoint."""
     if len(argv) != 3:
-        print(f"Usage: {argv[0] if argv else 'gateway_squid.py'} UNIVERSAL.json OUTPUT", file=sys.stderr)
+        log.error(f"Usage: {argv[0] if argv else 'gateway_squid.py'} UNIVERSAL.json OUTPUT")
         return EXIT_ERROR
     try:
         config = universal.read_universal(argv[1])
         rules = gateway.rules_from(config)
         ports = gateway.setup_ports(config, gateway.GATEWAY_PORTS)
     except (OSError, ValueError, SurfScoterErr) as err:
-        print(f"{argv[0]}: {err}", file=sys.stderr)
+        log.error(argv[0], err=err)
         return EXIT_ERROR
     report, text = translate(rules, ports)
-    print(json.dumps(report.to_json()))
+    log.required(json.dumps(report.to_json()))
     if report.refused:
         return EXIT_REFUSED
     # The gateway runs as its own user, which must be able to read it; it

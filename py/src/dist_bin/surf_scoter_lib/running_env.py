@@ -7,11 +7,10 @@ the same way: the one `--host` names, or the project's only one.
 """
 import json
 import subprocess  # nosec: B404  # Only through the setup's own `docker` commands.
-import sys
 import time
 from collections.abc import Iterable
 
-from . import jdata
+from . import jdata, log
 from .active_env import ActiveEnvironmentSet, EnvironmentDesc
 from .user_config import Capture, Echo, OnError, UserConfig
 
@@ -28,35 +27,35 @@ def choose_environment(
     if host:
         env = envs.get_environ_by_host(host)
         if env is None:
-            print(f"No environment `{host}` is running.", file=sys.stderr)
+            log.error(f"No environment `{host}` is running.")
             list_environments(envs.environs.values())
         return env
     found = config.found_project()
     project = None if found is None or found.found_by == "start" else found.project_dir
     if project is None:
-        print("There's no project here: give the environment with --host.", file=sys.stderr)
+        log.error("There's no project here: give the environment with --host.")
         list_environments(envs.environs.values())
         return None
     found = envs.environs_for_project(str(project))
     if len(found) == 1:
         return found[0]
     if not found:
-        print("No environment is running for this project.", file=sys.stderr)
+        log.error("No environment is running for this project.")
         list_environments(envs.environs.values())
     else:
-        print("More than one environment is running for this project: give one with --host.", file=sys.stderr)
+        log.error("More than one environment is running for this project: give one with --host.")
         list_environments(found)
     return None
 
 
 def list_environments(envs: Iterable[EnvironmentDesc]) -> None:
-    """List the environments on standard error, if there are any."""
+    """List the environments, as errors, if there are any."""
     listed = list(envs)
     if listed:
-        print("Running environments:", file=sys.stderr)
+        log.error("Running environments:")
     for env in listed:
         what = "running" if env.suc else "reserved"
-        print(f"  {env.host}  {what}  {env.project_dir or '-'}  since {env.created_at}", file=sys.stderr)
+        log.error(f"  {env.host}  {what}  {env.project_dir or '-'}  since {env.created_at}")
 
 
 def wait_for_container(
@@ -98,15 +97,15 @@ def wait_for_container(
                 raise TypeError(f"unexpected JSON result: {res.stdout.decode('utf-8')}")
             state = data.get("State")
             if echo == Echo.SHOW:
-                print(f"host image state: {state}")
+                log.info(f"host image state: {state}")
             if not isinstance(state, dict):
                 # Assume not good state.
                 continue
             if state.get("Running", False):
                 return True
             if state.get("Status") == "exited":
-                print(f"Host process exited quickly (exit code {state.get('ExitCode')})")
-                print("=========== Log Start")
+                log.error(f"Host process exited quickly (exit code {state.get('ExitCode')})")
+                log.error("=========== Log Start")
                 config.run_command(
                     "docker", "image-logs",
                     capture=Capture.NONE,
@@ -114,7 +113,7 @@ def wait_for_container(
                     echo=echo,
                     template={"name": host},
                 )
-                print("=========== Log End")
+                log.error("=========== Log End")
                 return False
         except (json.JSONDecodeError, ValueError, TypeError):
             pass
