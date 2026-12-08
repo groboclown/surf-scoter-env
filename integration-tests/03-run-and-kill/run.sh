@@ -176,7 +176,7 @@ is_running "${host}" || it_fail "the containers went with the run; nothing to cl
 [ "$( running_host )" = "${host}" ] || it_fail "the environment isn't listed any more"
 
 it_say "scoter kill cleans up"
-scoter kill < /dev/null > "${IT_SANDBOX}/kill.log" 2>&1 || { cat "${IT_SANDBOX}/kill.log" >&2; it_fail "kill failed"; }
+scoter kill --verbose < /dev/null > "${IT_SANDBOX}/kill.log" 2>&1 || { cat "${IT_SANDBOX}/kill.log" >&2; it_fail "kill failed"; }
 it_expect "${IT_SANDBOX}/kill.log" "Stopped ${host}."
 for name in "${host}" "${host}-fr" "${host}-ng"; do
     if is_running "${name}"; then
