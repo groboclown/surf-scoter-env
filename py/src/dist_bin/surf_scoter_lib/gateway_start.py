@@ -127,7 +127,7 @@ def post_start(config: UserConfig, universal: Path, container: str) -> bool:
     """Run the setup's `network-gateway-post-start`, if it has one; whether it worked."""
     if not config.has_run("dev-env", POST_START):
         return True
-    log.info("Starting the network gateway's post-start...")
+    log.detail("Starting the network gateway's post-start...")
     res = config.run_command(
         "dev-env", POST_START,
         template={"universal": str(universal), "gateway-container": container},

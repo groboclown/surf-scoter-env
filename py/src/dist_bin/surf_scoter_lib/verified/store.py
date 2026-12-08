@@ -159,7 +159,7 @@ class VerifiedStore:
     def locked(self, timeout: float = LOCK_TIMEOUT_SECONDS) -> Generator[None]:
         """Hold the store's lock."""
         def waiting() -> None:
-            log.info(f"Waiting for another Surf Scoter command to finish with {self.root} ...")
+            log.detail(f"Waiting for another Surf Scoter command to finish with {self.root} ...")
 
         def check(fd: int) -> None:
             st = os.fstat(fd)

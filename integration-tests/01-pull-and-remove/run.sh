@@ -75,9 +75,9 @@ it_expect "${IT_SANDBOX}/list.log" "${config}  default"
 it_expect "${IT_SANDBOX}/list.log" "(in use)"
 
 it_say "removing everything"
-scoter remove $( scoter list -q ) > "${IT_SANDBOX}/remove.log"
+scoter remove $( scoter list -q ) > "${IT_SANDBOX}/remove.log" 2>&1
 it_expect "${IT_SANDBOX}/remove.log" "Removed 1:"
-scoter list > "${IT_SANDBOX}/list.log"
+scoter list > "${IT_SANDBOX}/list.log" 2>&1
 it_expect "${IT_SANDBOX}/list.log" "You have no configurations."
 scoter run > "${IT_SANDBOX}/run.log" 2>&1 && it_fail "the run started after its configuration was removed"
 it_expect "${IT_SANDBOX}/run.log" "You have no configuration for this project"

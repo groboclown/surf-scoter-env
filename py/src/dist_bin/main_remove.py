@@ -63,7 +63,7 @@ def run_remove(
                 return 0
             log.info(f"The configurations of {review.clean(env.project_dir)}, newest first:")
             for found in listed:
-                log.info("  " + review.clean(remove.describe(found, link)))
+                log.required("  " + review.clean(remove.describe(found, link)))
             log.info("Remove them by name or id (`scoter remove NAME...`), or all (`--all`).")
             return 0
         selected, unmatched = remove.select(env, rest)
@@ -87,7 +87,7 @@ def run_remove(
         return 1
     log.info(f"Removed {len(removed)}:")
     for project_dir, config_id in removed:
-        log.info(f"  {review.clean(project_dir)}: {config_id}")
+        log.required(f"  {review.clean(project_dir)}: {config_id}")
     log.info("A project left without a configuration in use asks for `scoter pull-project-config` at its next run.")
     return 0
 

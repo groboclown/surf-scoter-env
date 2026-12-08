@@ -47,7 +47,7 @@ def create(config: UserConfig, volume: str) -> None:
 
 def remove(config: UserConfig, volume: str) -> bool:
     """Remove the volume `volume`; whether that worked (it may not have been there)."""
-    log.info(f"Removing the persistent store ({volume})")
+    log.detail(f"Removing the persistent store ({volume})")
     res = config.run_command(
         "docker", "remove-volume", template={"name": volume}, on_error=OnError.RETURN,
     )

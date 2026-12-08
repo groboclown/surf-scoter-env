@@ -97,14 +97,14 @@ def wait_for_container(
                 raise TypeError(f"unexpected JSON result: {res.stdout.decode('utf-8')}")
             state = data.get("State")
             if echo == Echo.SHOW:
-                log.info(f"host image state: {state}")
+                log.required(f"host image state: {state}")
             if not isinstance(state, dict):
                 # Assume not good state.
                 continue
             if state.get("Running", False):
                 return True
             if state.get("Status") == "exited":
-                log.error(f"Host process exited quickly (exit code {state.get('ExitCode')})")
+                log.required(f"Host process exited quickly (exit code {state.get('ExitCode')})")
                 log.error("=========== Log Start")
                 config.run_command(
                     "docker", "image-logs",

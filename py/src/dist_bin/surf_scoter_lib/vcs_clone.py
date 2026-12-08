@@ -285,7 +285,7 @@ def fetch_in_container(config: UserConfig, vcs: str, *, container: str, user: st
     for stream in (res.stdout, res.stderr):
         for line in (stream or b"").decode("utf-8", "replace").splitlines():
             if line.strip():
-                log.info(f"  {review.clean(line)}")
+                log.detail(f"  {review.clean(line)}")
     if res.returncode != 0:
         log.error(f"Couldn't fetch in the container (exit {res.returncode}).")
         return False

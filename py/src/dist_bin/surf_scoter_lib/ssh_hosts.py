@@ -154,7 +154,7 @@ def release(
     if mode == CLEANUP_ASK:
         if ask is None:
             if not argutil.can_ask():
-                log.info(f"Kept the ssh entries for {host}; `scoter cleanup` can remove them later.")
+                log.detail(f"Kept the ssh entries for {host}; `scoter cleanup` can remove them later.")
                 return False
             ask = log.ask
         try:

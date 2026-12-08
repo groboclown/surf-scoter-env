@@ -51,11 +51,11 @@ def run_push(config: UserConfig, *, host: str | None = None, vcs: str | None = N
         if not setup_dir.is_dir():
             log.error(f"Can't push: {env.host}'s setup directory {setup_dir} is gone.")
             return 1
-        log.info(f"Bundling your branches for {env.host}...")
+        log.detail(f"Bundling your branches for {env.host}...")
         if not vcs_clone.refresh_bundle(recorded, section, setup_dir):
             return 1
         if bundle_only:
-            log.info("Bundled.  Fetch them in the dev container's clone from the bundle yourself.")
+            log.info("Repo bundled.  Fetch them in the dev container's clone from the bundle yourself.")
             _hint(recorded, section, vcs_clone.BUNDLED_HINT)
             return 0
         fetched = vcs_clone.fetch_in_container(
@@ -66,7 +66,7 @@ def run_push(config: UserConfig, *, host: str | None = None, vcs: str | None = N
         return 1
     if fetched is None:
         log.info(
-            f"Bundled.  `{section}` has no `value-lists: container-fetch`: fetch them in the dev "
+            f"Bundled.  `{section}` has no `value-lists: container-fetch`; you must fetch them in the dev "
             "container's clone from the bundle yourself."
         )
         _hint(recorded, section, vcs_clone.BUNDLED_HINT)

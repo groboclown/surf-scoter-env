@@ -155,7 +155,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
         # Create the host key.
         host_key_file = setup_dir / defaults.CONTAINER_HOST_KEY_FILE_NAME
         if not host_key_file.exists():
-            log.info("Creating host key...")
+            log.detail("Creating host key...")
             config.run_command(
                 "ssh", "mk-host-key",
                 template={"host-key-file": str(host_key_file)},
@@ -232,6 +232,9 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
 
     # -- start the containers
     # Start the assembled compose file (daemon mode).
+    # Normally, these kinds of "doing a thing" messages are detail
+    # level, but the container start takes a long time to run (sometimes),
+    # so this lets the user know that something's working.
     log.info("Starting the environment cluster...")
     config.run_command(
         "docker", "compose-up",
@@ -246,15 +249,19 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
             raise SurfScoterErr("the network gateway's post-start failed")
         # Tell the user the setup for the container (host name).
         log.info("==========================================")
-        log.info(f"dev-container running as {host}")
+        log.notice(f"dev-container running as: {host}")
         log.info(f"Connect to the container using `ssh {host}`")
-        log.info("Waiting for it to start...")
+        log.detail("Waiting for it to start...")
         if not running_env.wait_for_container(config, host, timeout_sec=defaults.CONTAINER_START_TIME_SEC):
             log.error("Container didn't start in time.")
         else:
             log.info("Container started.")
-            log.info("Running the host-bridge process.")
-            log.info("Press 'ctrl-c' to stop and tear down the environment.")
+            log.detail("Running the host-bridge process.")
+
+            # This notice doesn't give the right information for those who run this through
+            # the cmdlet.
+            log.notice("Press 'ctrl-c' to stop and tear down the environment.")
+
             # Start scoter-host, from the distribution's bin directory (which
             # the generator sets, from the distribution directory).
             scoter_host = fileutil.require_exe(config.get_dist_bin_dir() / defaults.SCOTER_HOST_EXEC)
@@ -390,7 +397,7 @@ def _release_ssh(config: UserConfig, host: str) -> None:
     """Remove the environment's ssh entries, as `ssh: values: config-cleanup` says."""
     try:
         if ssh_hosts.release(config, host):
-            log.info(f"Removed the ssh entries for {host}.")
+            log.detail(f"Removed the ssh entries for {host}.")
     except (OSError, SurfScoterErr) as err:
         log.error(f"Couldn't remove the ssh entries for {host}", err=err)
 
@@ -440,7 +447,9 @@ def _build_containers(
         if not path:
             log.error(f"No build directory set for {kind} container")
             return None
-        log.info(f"Building {kind} image...")
+        # Building images takes a while, so use info level to let the
+        # user know that something is running.
+        log.info(f"Building {kind} image (this can take a while)...")
         res = config.run_command(
             "docker", "build",
             on_error=OnError.RETURN,
@@ -482,13 +491,13 @@ def _setup_project_clone(
         config.set_active_location("project-clone-dir", clone_dir)
     vcs_clone.check_real_dir(clone_dir)
     if clone_dir.exists() and clean:
-        log.info(f"Cleaning out the project's clone ({clone_dir})")
+        log.detail(f"Cleaning out the project's clone ({clone_dir})")
         fileutil.rm(clone_dir)
     if vcs_section and (fetch or not clone_dir.exists()):
         vcs_clone.refresh_bundle(config, vcs_section, setup_dir)
     if not clone_dir.exists():
         if vcs_section:
-            log.info(f"Cloning your project into {clone_dir} ...")
+            log.detail("Cloning your project ...")
             config.run_command(
                 vcs_section,
                 "local-clone",
@@ -499,11 +508,12 @@ def _setup_project_clone(
             )
             vcs_clone.check_real_dir(clone_dir)
             _point_clone_at_bundle(config, vcs_section, clone_dir, setup_dir)
+            log.notice(f"Project clone directory: {clone_dir}")
         else:
             log.info("Not copying project into its clone (no version control system defined).")
             clone_dir.mkdir(parents=True)
     elif not fetch:
-        log.info("Not giving the project's clone your newer commits (--no-project-fetch).")
+        log.detail("Not giving the project's clone your newer commits (--no-project-fetch).")
     vcs_clone.check_real_dir(clone_dir)
     return clone_dir
 
@@ -605,7 +615,7 @@ def _add_known_host(config: UserConfig, host: str, host_key_file: Path) -> None:
     # Add the host to the known-hosts file.
     # It should already exist from the user setup command.
     known_hosts_file = config.require_path("ssh", "known-hosts")
-    log.info(f"Removing the {host} entry from {known_hosts_file}")
+    log.detail(f"Removing the {host} entry from {known_hosts_file}")
     config.run_command(
         "ssh", "remove-known-host",
         template={"host": host},

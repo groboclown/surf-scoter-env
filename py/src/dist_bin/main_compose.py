@@ -91,7 +91,7 @@ def show(config: UserConfig, args: argparse.Namespace) -> int:
         Path(args.output).write_text(text, encoding="utf-8")
         log.info(f"Wrote the compose document, with its `${{run:NAME}}` values, to {args.output}")
     elif args.full:
-        log.required("Compose document (`scoter run` fills in the `${run:NAME}` values):")
+        log.info("Compose document (`scoter run` fills in the `${run:NAME}` values):")
         log.required_raw(text)
     return 0
 

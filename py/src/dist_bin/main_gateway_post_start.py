@@ -48,12 +48,12 @@ def run_post_start(config: UserConfig, host: str | None) -> int:
         log.error(f"{env.host}'s configuration is gone; is its `scoter run` still running?")
         return 1
     if not recorded.has_run("dev-env", gateway_start.POST_START):
-        log.info(f"{env.host}'s gateway has no post-start; there's nothing to do.")
+        log.detail(f"{env.host}'s gateway has no post-start; there's nothing to do.")
         return 0
     if not gateway_start.post_start(recorded, universal, env.network_gateway_name):
         log.error("The network gateway's post-start failed.")
         return 1
-    log.info(f"Ran {env.host}'s network gateway post-start.")
+    log.detail(f"Ran {env.host}'s network gateway post-start.")
     return 0
 
 

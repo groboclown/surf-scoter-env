@@ -286,7 +286,7 @@ def run_cleanup(
     )
     show(found, ask_context if asking else log.info)
     if confirm == Confirm.DRY_RUN:
-        log.info("Nothing was removed (--dry-run).")
+        log.notice("Nothing was removed (--dry-run).")
         return 0
     code = 0
     if removing:

@@ -95,7 +95,7 @@ def run_kill(
     log.info(f"Stopping {env.host}...")
     if env.compose_file:
         if not Path(env.compose_file).is_file():
-            log.info("Its compose file is gone; there are no containers to stop.")
+            log.warning("Its compose file is gone; there are no containers to stop.")
         else:
             res = recorded.run_command(
                 "docker", "compose-down", on_error=OnError.RETURN, capture=Capture.NONE,
@@ -109,7 +109,7 @@ def run_kill(
                 )
                 return 1
     else:
-        log.info("It was only reserved: its run stopped before it started any containers.")
+        log.detail("It was only reserved: its run stopped before it started any containers.")
     # The gateway's CA: its key signs certificates the dev container trusted.
     if env.resources_dir:
         gateway_start.remove_ca(Path(env.resources_dir))
@@ -124,10 +124,10 @@ def run_kill(
         if problem:
             log.error(f"Not removing the project clone {env.project_clone_dir}: {problem}.")
         else:
-            log.info(f"Removing the project clone {env.project_clone_dir}...")
+            log.detail(f"Removing the project clone {env.project_clone_dir}...")
             fileutil.rm(Path(env.project_clone_dir))
     elif env.project_clone_dir:
-        log.info(f"The project clone is kept: {env.project_clone_dir}")
+        log.detail(f"The project clone is kept: {env.project_clone_dir}")
     if Clean.PERSISTENT_STORE in clean:
         try:
             volume = persistent_store.volume_name(recorded)
@@ -151,7 +151,7 @@ def run_kill(
     except (OSError, SurfScoterErr) as err:
         log.error(f"Couldn't forget {env.host}", err=err)
         return 1
-    log.info(f"Stopped {env.host}.")
+    log.notice(f"Stopped {env.host}.")
     # Configurations removed or replaced while it ran them can go now (VER-40).
     verified_store = remove.open_store(config)
     if verified_store is not None:
@@ -162,7 +162,7 @@ def run_kill(
     if ssh == SshEntries.RELEASE:
         try:
             if ssh_hosts.release(config, env.host):
-                log.info(f"Removed the ssh entries for {env.host}.")
+                log.detail(f"Removed the ssh entries for {env.host}.")
         except (OSError, SurfScoterErr) as err:
             log.error(f"Couldn't remove the ssh entries for {env.host}", err=err)
     return 0

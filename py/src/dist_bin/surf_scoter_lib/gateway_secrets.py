@@ -302,7 +302,10 @@ def _now() -> datetime.datetime:
 
 def _show(res: "subprocess.CompletedProcess[bytes]") -> None:
     """What `inject` (or the container tool) said, on its last try: never a value."""
-    for stream, say in ((res.stdout, log.info), (res.stderr, log.error)):
+    # Code quality note: this shows the secret *name*, not the value (as the doc above remarks).
+    # This name is considered safe enough to pass to the decidedly *not* safe dev environment.
+    # This is called when something went wrong, so 'warning' level is appropriate.
+    for stream, say in ((res.stdout, log.warning), (res.stderr, log.error)):
         text = (stream or b"").decode("utf-8", "replace").strip()
         if text:
             say(text)
@@ -357,7 +360,7 @@ def inject(config: UserConfig, container: str, data: bytes, injector: Injector) 
             )
             return False
         if not said:
-            log.info("Waiting for the network gateway to start...")
+            log.detail("Waiting for the network gateway to start...")
             said = True
         time.sleep(POLL_SECONDS)
 
@@ -382,7 +385,8 @@ def run(argv: Sequence[str], injector: Injector) -> int:
     except (OSError, SurfScoterErr) as err:
         log.error("Can't give the network gateway its secrets", err=err)
         return EXIT_FAILED
-    log.info(f"Giving the network gateway {len(names)} secret(s): {', '.join(names) or 'none'}")
+    # Show secret names, not values.  As remarked above, these are safe values.
+    log.detail(f"Giving the network gateway {len(names)} secret(s): {', '.join(names) or 'none'}")
     if not inject(config, argv[2], data, injector):
         log.error("The network gateway didn't take its secrets.")
         return EXIT_FAILED

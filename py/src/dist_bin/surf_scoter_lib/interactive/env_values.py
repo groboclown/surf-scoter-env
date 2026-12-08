@@ -102,18 +102,18 @@ def wait_env(config: UserConfig, host: str | None, timeout_sec: float) -> int:
         if env is not None and env.suc:
             break
         if not said:
-            log.info("Waiting for the environment's `scoter run` to build it...")
+            log.detail("Waiting for the environment's `scoter run` to build it...")
             said = True
         if time.time() >= end_at:
             log.error("The environment didn't start in time.")
             return 1
         time.sleep(WAIT_POLL_SECONDS)
-    log.info(f"Waiting for {env.host}'s container to run...")
+    log.detail(f"Waiting for {env.host}'s container to run...")
     if not wait_for_container(UserConfig(env.suc), env.dev_env_name, max(end_at - time.time(), 0.0),
                               echo=Echo.QUIET):
         log.error(f"{env.host}'s container didn't run in time.")
         return 1
-    log.info(f"{env.host} is running.")
+    log.detail(f"{env.host} is running.")
     return 0
 
 
