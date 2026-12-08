@@ -3,7 +3,6 @@
 import contextlib
 import io
 import unittest
-from collections.abc import Iterator
 from unittest import mock
 
 from surf_scoter_lib import log
