@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the main_remove and main_list scripts, and the remove library they use."""
-import contextlib
-import io
 import os
 import shutil
 import tempfile
@@ -10,9 +8,11 @@ from pathlib import Path
 
 import main_list
 import main_remove
-from surf_scoter_lib import fileutil, jdata
+from surf_scoter_lib import fileutil, jdata, log
 from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, remove, snapshot, store
+
+from .log_capture import capture_log
 
 POSIX = not fileutil.is_windows()
 
@@ -91,36 +91,34 @@ class RemoveTest(StoreTest):
     """Removing configurations by name, id, or all of them."""
 
     def run_remove(self, *names: str, everything: bool = False, outside: bool = False) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with capture_log(log.VERBOSE) as (out, err):
             pick = remove.Pick.ALL if everything else remove.Pick.NAMED
             code = main_remove.run_remove(self.config(outside=outside), names, pick=pick)
         return code, out.getvalue(), err.getvalue()
 
     def run_list(self, *, quiet: bool = False) -> tuple[int, str]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with capture_log() as (out, err):
             listing = main_list.Listing.IDS if quiet else main_list.Listing.FULL
             code = main_list.run_list(self.config(outside=True), listing=listing)
-        return code, out.getvalue()
+        return code, out.getvalue() + err.getvalue()
 
     def test_nothing(self) -> None:
         """No store, or nothing in it: nothing to remove or list."""
-        code, out, _ = self.run_remove()
+        code, _, err = self.run_remove()
         self.assertEqual(code, 0)
-        self.assertIn("nothing to remove", out)
+        self.assertIn("nothing to remove", err)
         self.assertEqual(self.run_list(), (0, "You have no configurations.  `scoter pull-project-config` makes one from a project's files.\n"))
 
     def test_list_and_remove_by_name(self) -> None:
         """The project's configurations are listed; one removed by name leaves the project without one in use."""
         first = self.configure("a: 1\n", "mine")
-        code, out, _ = self.run_remove()
+        code, out, err = self.run_remove()
         self.assertEqual(code, 0)
         self.assertIn(f"{first.id}  mine", out)
         self.assertIn("(in use)", out)
-        code, out, err = self.run_remove("mine")
+        code, _, err = self.run_remove("mine")
         self.assertEqual(code, 0, err)
-        self.assertIn("Removed 1", out)
+        self.assertIn("Removed 1", err)
         self.assertEqual(self.remaining(), [])
         # With nothing left, the project is forgotten.
         self.assertEqual(self.store().index(), {})

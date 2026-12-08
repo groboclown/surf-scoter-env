@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import jdata, review, subcommand
+from .. import jdata, log, review, subcommand
 from ..user_config import UserConfig
 from . import reviewer, seed, workdir
 
@@ -71,7 +71,7 @@ def pull(
     config: UserConfig,
     options: Options,
     *,
-    say: Callable[[str], None] = print,
+    say: Callable[[str], None] = log.info,
     review_with: Callable[[UserConfig, str, Path], int] = run_reviewer,
 ) -> int:
     """Seed, review and approve: 0 when a configuration was approved, or there was nothing to pull."""

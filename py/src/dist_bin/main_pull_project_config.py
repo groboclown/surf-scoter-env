@@ -34,6 +34,7 @@ from surf_scoter_lib import (
     fileutil,
     gen_parser,
     generator,
+    log,
     review,
     run_config,
 )
@@ -42,7 +43,7 @@ from surf_scoter_lib.pull import analyze, approve, lifecycle, porcelain, seed
 
 
 def _print(data: dict) -> None:
-    print(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True))
+    log.required(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True))
 
 
 def run_pull(config: UserConfig, args: argparse.Namespace) -> int:
@@ -52,10 +53,9 @@ def run_pull(config: UserConfig, args: argparse.Namespace) -> int:
         if phase is None:
             link = lifecycle.context(config).link()
             if link is not None and link.unlocked is not None:
-                print(
+                log.error(
                     "Your configuration is unlocked: `scoter lock` (or `scoter lock --revert`) first, "
-                    "so a pull never drops your edits.",
-                    file=sys.stderr,
+                    "so a pull never drops your edits."
                 )
                 return 1
             return porcelain.pull(config, porcelain.Options(
@@ -76,7 +76,7 @@ def run_pull(config: UserConfig, args: argparse.Namespace) -> int:
                 fileutil.write_private(path.parent, [path.name], analyze.to_text(report).encode("ascii"))
                 _print({"id": report["id"], "output": str(path)})
             else:
-                sys.stdout.write(analyze.to_text(report))
+                log.required_raw(analyze.to_text(report))
         elif phase == "changed":
             _print(analyze.changed(config, args.workdir, args.analysis))
         else:
@@ -85,7 +85,7 @@ def run_pull(config: UserConfig, args: argparse.Namespace) -> int:
                 running=run_config.running_config_ids(config),
             ).to_json())
     except (OSError, SurfScoterErr) as err:
-        print(review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=review.clean_err)
         return 1
     return 0
 

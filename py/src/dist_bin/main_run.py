@@ -91,7 +91,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
     try:
         host = ssh_hosts.host_name(config)
     except ConfigErr as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         fileutil.rm(staged)
         return 1
 
@@ -155,7 +155,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
         # Create the host key.
         host_key_file = setup_dir / defaults.CONTAINER_HOST_KEY_FILE_NAME
         if not host_key_file.exists():
-            print("Creating host key...")
+            log.detail("Creating host key...")
             config.run_command(
                 "ssh", "mk-host-key",
                 template={"host-key-file": str(host_key_file)},
@@ -222,7 +222,7 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
                 pid=os.getpid(),
             ))
     except BaseException:
-        print("Aborting execution.", file=sys.stderr)
+        log.error("Aborting execution.")
         resources = config.optional_path("project-state", "resources-dir")
         if resources is not None:
             gateway_start.remove_ca(resources)
@@ -232,7 +232,10 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
 
     # -- start the containers
     # Start the assembled compose file (daemon mode).
-    print("Starting the environment cluster...")
+    # Normally, these kinds of "doing a thing" messages are detail
+    # level, but the container start takes a long time to run (sometimes),
+    # so this lets the user know that something's working.
+    log.info("Starting the environment cluster...")
     config.run_command(
         "docker", "compose-up",
         template={"compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME)},
@@ -245,38 +248,42 @@ def run_env_runner(found_config: UserConfig, args: argparse.Namespace) -> int:
         if not gateway_start.post_start(config, universal_config_file, f"{host}-ng"):
             raise SurfScoterErr("the network gateway's post-start failed")
         # Tell the user the setup for the container (host name).
-        print("==========================================")
-        print(f"dev-container running as {host}")
-        print(f"Connect to the container using `ssh {host}`")
-        print("Waiting for it to start...")
+        log.info("==========================================")
+        log.notice(f"dev-container running as: {host}")
+        log.info(f"Connect to the container using `ssh {host}`")
+        log.detail("Waiting for it to start...")
         if not running_env.wait_for_container(config, host, timeout_sec=defaults.CONTAINER_START_TIME_SEC):
-            print("Container didn't start in time.")
+            log.error("Container didn't start in time.")
         else:
-            print("Container started.")
-            print("Running the host-bridge process.")
-            print("Press 'ctrl-c' to stop and tear down the environment.")
+            log.info("Container started.")
+            log.detail("Running the host-bridge process.")
+
+            # This notice doesn't give the right information for those who run this through
+            # the cmdlet.
+            log.notice("Press 'ctrl-c' to stop and tear down the environment.")
+
             # Start scoter-host, from the distribution's bin directory (which
             # the generator sets, from the distribution directory).
             scoter_host = fileutil.require_exe(config.get_dist_bin_dir() / defaults.SCOTER_HOST_EXEC)
-            print([scoter_host, "--universal", str(universal_config_file), host])
+            log.debug(str([scoter_host, "--universal", str(universal_config_file), host]))
             res = subprocess.run(  # nosec: B603  # We checked the input above.
                 [scoter_host, "--universal", str(universal_config_file), host],
                 check=False,
                 shell=False,
             )
             if res.returncode != 0:
-                print("Failed running the host process.")
+                log.error("Failed running the host process.")
 
     except KeyboardInterrupt:
-        print("User requested termination.")
+        log.info("User requested termination.")
     except Exception as err:  # noqa: BLE001  # The containers are up: tear them down, whatever went wrong.
-        print(f"Stopping the environment: {err}", file=sys.stderr)
+        log.error("Stopping the environment", err=err)
         failed = True
 
     # -- Tear it all down.
 
     # Shut down the containers
-    print("Stopping the environment cluster...")
+    log.info("Stopping the environment cluster...")
     config.run_command(
         "docker", "compose-down",
         template={"compose-file": str(resources_dir / defaults.DOCKER_COMPOSE_FILENAME)},
@@ -327,7 +334,7 @@ def reserve_ssh_host(config: UserConfig, host: str) -> bool:
             )
         return True
     except (ActiveEnvErr, ConfigErr) as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return False
 
 def _prepare(found_config: UserConfig) -> run_config.Prepared | None:
@@ -339,15 +346,15 @@ def _prepare(found_config: UserConfig) -> run_config.Prepared | None:
         prepared = run_config.prepare(found_config, staged, generate=generator.run)
     except (OSError, SurfScoterErr) as err:
         fileutil.rm(staged)
-        print(review.clean(str(err)) if not isinstance(err, run_config.RunRefused) else str(err), file=sys.stderr)
+        log.error(err=err, describe=str if isinstance(err, run_config.RunRefused) else review.clean_err)
         return None
     except BaseException:
         fileutil.rm(staged)
         raise
     for line in prepared.warnings:
-        print(f"Warning: {line}", file=sys.stderr)
+        log.warning(f"Warning: {line}")
     for line in prepared.notices:
-        print(line, file=sys.stderr)
+        log.info(line)
     return prepared
 
 
@@ -356,18 +363,17 @@ def _setup_programs_ok(config: UserConfig) -> bool:
     findings = setup_check.program_findings(config)
     for finding in findings:
         if finding.severity == checks.Severity.WARN:
-            print(f"Warning: {finding.key}: {finding.message}", file=sys.stderr)
+            log.warning(f"Warning: {finding.key}: {finding.message}")
     refused = [f for f in findings if f.severity == checks.Severity.REFUSE]
     if not refused:
         return True
-    print(
+    log.error(
         "Your setup's programs could run a project's code, or another user's, on your "
         "computer, so the environment won't start.  Fix these in your setup files "
         "(`scoter user-setup` checks them):",
-        file=sys.stderr,
     )
     for finding in refused:
-        print(f"  * {finding.key}: {finding.message}", file=sys.stderr)
+        log.error(f"  * {finding.key}: {finding.message}")
     return False
 
 
@@ -391,9 +397,9 @@ def _release_ssh(config: UserConfig, host: str) -> None:
     """Remove the environment's ssh entries, as `ssh: values: config-cleanup` says."""
     try:
         if ssh_hosts.release(config, host):
-            print(f"Removed the ssh entries for {host}.")
+            log.detail(f"Removed the ssh entries for {host}.")
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't remove the ssh entries for {host}: {err}", file=sys.stderr)
+        log.error(f"Couldn't remove the ssh entries for {host}", err=err)
 
 
 def _environment_dir(config: UserConfig, host: str) -> Path:
@@ -439,9 +445,11 @@ def _build_containers(
     ]
     for kind, tag, path in containers:
         if not path:
-            print(f"No build directory set for {kind} container", file=sys.stderr)
+            log.error(f"No build directory set for {kind} container")
             return None
-        print(f"Building {kind} image...")
+        # Building images takes a while, so use info level to let the
+        # user know that something is running.
+        log.info(f"Building {kind} image (this can take a while)...")
         res = config.run_command(
             "docker", "build",
             on_error=OnError.RETURN,
@@ -455,9 +463,9 @@ def _build_containers(
         # TODO write the stderr + stdout to a file in the resources directory
         # so the user can inspect what happened.
         if res.returncode != 0:
-            print(res.stdout.decode("utf-8"))
-            print(res.stderr.decode("utf-8"), file=sys.stderr)
-            print(f"Failed building {kind} image ({path})", file=sys.stderr)
+            log.info(res.stdout.decode("utf-8"))
+            log.error(res.stderr.decode("utf-8"))
+            log.error(f"Failed building {kind} image ({path})")
             return None
     return ret
 
@@ -483,13 +491,13 @@ def _setup_project_clone(
         config.set_active_location("project-clone-dir", clone_dir)
     vcs_clone.check_real_dir(clone_dir)
     if clone_dir.exists() and clean:
-        print(f"Cleaning out the project's clone ({clone_dir})")
+        log.detail(f"Cleaning out the project's clone ({clone_dir})")
         fileutil.rm(clone_dir)
     if vcs_section and (fetch or not clone_dir.exists()):
         vcs_clone.refresh_bundle(config, vcs_section, setup_dir)
     if not clone_dir.exists():
         if vcs_section:
-            print(f"Cloning your project into {clone_dir} ...")
+            log.detail("Cloning your project ...")
             config.run_command(
                 vcs_section,
                 "local-clone",
@@ -500,11 +508,12 @@ def _setup_project_clone(
             )
             vcs_clone.check_real_dir(clone_dir)
             _point_clone_at_bundle(config, vcs_section, clone_dir, setup_dir)
+            log.notice(f"Project clone directory: {clone_dir}")
         else:
-            print("Not copying project into its clone (no version control system defined).")
+            log.info("Not copying project into its clone (no version control system defined).")
             clone_dir.mkdir(parents=True)
     elif not fetch:
-        print("Not giving the project's clone your newer commits (--no-project-fetch).")
+        log.detail("Not giving the project's clone your newer commits (--no-project-fetch).")
     vcs_clone.check_real_dir(clone_dir)
     return clone_dir
 
@@ -606,7 +615,7 @@ def _add_known_host(config: UserConfig, host: str, host_key_file: Path) -> None:
     # Add the host to the known-hosts file.
     # It should already exist from the user setup command.
     known_hosts_file = config.require_path("ssh", "known-hosts")
-    print(f"Removing the {host} entry from {known_hosts_file}")
+    log.detail(f"Removing the {host} entry from {known_hosts_file}")
     config.run_command(
         "ssh", "remove-known-host",
         template={"host": host},
@@ -657,17 +666,15 @@ def _write_gateway_config(config: UserConfig, output: Path, *, ca_cert: Path, ca
         raise ConfigErr(f"The network gateway's `write-config` printed something that isn't JSON: {err}") from err
     refused = report.get("refused") if isinstance(report, dict) else None
     if refused:
-        print(
+        log.error(
             f"The network gateway ({report.get('gateway')}) can't enforce these egress rules, "
             "so the environment won't start:",
-            file=sys.stderr,
         )
         for entry in refused:
             rule = entry.get("rule", {}) if isinstance(entry, dict) else {}
-            print(
+            log.error(
                 f"  * {rule.get('host')} ({rule.get('protocol')}, port {rule.get('port')}): "
                 f"{entry.get('reason') if isinstance(entry, dict) else entry}",
-                file=sys.stderr,
             )
     if res.returncode != 0:
         raise ConfigErr("Couldn't make the network gateway's configuration.")
@@ -680,7 +687,7 @@ def _assemble(config: UserConfig, mode: str | None) -> compose.Assembly | None:
         assembly = compose.assemble(config)
         mode = compose.policy_mode(config, mode)
     except ConfigErr as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return None
     for warning in assembly.warnings:
         log.warning(f"Warning: {warning}")

@@ -80,7 +80,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from surf_scoter_lib import UserConfig, fileutil, gateway, jdata, universal
+from surf_scoter_lib import UserConfig, fileutil, gateway, jdata, log, universal
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.gateway_start import private_ancestor
 from surf_scoter_lib.user_config import Capture, Echo, OnError
@@ -712,9 +712,8 @@ def make_leaves(config_: UserConfig, hosts: Sequence[str], ca_cert: str, ca_key:
 def main(argv: Sequence[str]) -> int:
     """CLI entrypoint."""
     if len(argv) not in (3, 5):
-        print(
+        log.error(
             f"Usage: {argv[0] if argv else 'gateway_envoy.py'} UNIVERSAL.json OUTPUT [CA_CERT CA_KEY]",
-            file=sys.stderr,
         )
         return EXIT_ERROR
     try:
@@ -723,10 +722,10 @@ def main(argv: Sequence[str]) -> int:
         ports = gateway.setup_ports(config_, gateway.GATEWAY_PORTS)
         tls_ports = gateway.setup_ports(config_, gateway.GATEWAY_TLS_PORTS)
     except (OSError, ValueError, SurfScoterErr) as err:
-        print(f"{argv[0]}: {err}", file=sys.stderr)
+        log.error(argv[0], err=err)
         return EXIT_ERROR
     report = plan(rules, ports, tls_ports)
-    print(json.dumps(report.to_json()))
+    log.required(json.dumps(report.to_json()))
     if report.refused:
         return EXIT_REFUSED
     output = Path(argv[2])
@@ -747,7 +746,7 @@ def main(argv: Sequence[str]) -> int:
             leaves = make_leaves(config_, hosts, argv[3], argv[4])
         text = config_text(report.enforced, leaves)
     except (OSError, ValueError, SurfScoterErr) as err:
-        print(f"{argv[0]}: {err}", file=sys.stderr)
+        log.error(argv[0], err=err)
         return EXIT_ERROR
     # The gateway runs as its own user, which must be able to read it.
     # Replaced whole, so it's never half-written.

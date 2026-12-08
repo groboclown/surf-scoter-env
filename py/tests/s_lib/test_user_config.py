@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the suc module."""
-import contextlib
-import io
 import os
 import sys
 import tempfile
@@ -9,6 +7,8 @@ import unittest
 from pathlib import Path
 
 from surf_scoter_lib import user_config
+
+from ..log_capture import capture_log
 
 
 class UserConfigTest(unittest.TestCase):
@@ -72,7 +72,7 @@ class DropEnvTest(unittest.TestCase):
         old = os.environ.get("GIT_DIR")
         os.environ["GIT_DIR"] = "/elsewhere/.git"
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with capture_log():
                 dropped = config.run_command("git-vcs", "show").stdout
                 kept = config.run_command("other", "show").stdout
         finally:

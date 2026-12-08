@@ -10,6 +10,7 @@ environment uses.
 """
 import re
 
+from . import log
 from .err import ConfigErr
 from .user_config import Capture, Echo, OnError, UserConfig
 
@@ -46,7 +47,7 @@ def create(config: UserConfig, volume: str) -> None:
 
 def remove(config: UserConfig, volume: str) -> bool:
     """Remove the volume `volume`; whether that worked (it may not have been there)."""
-    print(f"Removing the persistent store ({volume})")
+    log.detail(f"Removing the persistent store ({volume})")
     res = config.run_command(
         "docker", "remove-volume", template={"name": volume}, on_error=OnError.RETURN,
     )

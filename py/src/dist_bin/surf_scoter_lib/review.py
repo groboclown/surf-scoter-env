@@ -40,6 +40,11 @@ def clean(text: str) -> str:
     return "".join(out)
 
 
+def clean_err(err: BaseException) -> str:
+    """The error's description, `clean`ed: a `describe` for the `log` functions."""
+    return clean(str(err))
+
+
 def visible(text: str) -> str:
     """`text` with its control characters shown, as `\\xNN` (or `\\uNNNN`), not removed.
 

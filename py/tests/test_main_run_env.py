@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test what `scoter run` writes for compose, and how it makes the project's clone."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -15,6 +13,8 @@ import main_run
 from surf_scoter_lib import compose, fileutil, persistent_store
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
+
+from .log_capture import capture_log
 
 POSIX = not fileutil.is_windows()
 
@@ -151,7 +151,7 @@ class CreateVolumeTest(unittest.TestCase):
             "inspect-volume": [*tool, "inspect", str(record), str(exists)],
             "create-volume": [*tool, "create", str(record), str(exists)],
         }}}})
-        with contextlib.redirect_stdout(io.StringIO()):
+        with capture_log():
             persistent_store.create(config, "v")
             self.assertEqual(record.read_text(encoding="utf-8").split(), ["inspect", "create"])
             record.unlink()
@@ -189,7 +189,7 @@ class ProjectCloneTest(unittest.TestCase):
             clone_dir=str(self.clone), vcs={"runs": runs} if vcs else None,
             locations={"vcs-root": str(self.repo), "project-dir": str(self.repo)},
         )
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with capture_log():
             return main_run._setup_project_clone(
                 config, "test-vcs" if vcs else None, clean, fetch, self.setup,
             )

@@ -1,8 +1,6 @@
 #SPDX:MIT
 """Test the main_pull_project_config script, and the pull library: seed, analyze, changed and approve."""
-import contextlib
 import copy
-import io
 import json
 import os
 import shutil
@@ -17,6 +15,7 @@ from surf_scoter_lib.user_config import UserConfig
 from surf_scoter_lib.verified import configs, store
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR, DistTest
+from .log_capture import capture_log
 
 GIT = shutil.which("git")
 PROJECT_FILE = """\
@@ -281,15 +280,13 @@ class PullTest(PullBase):
 
     def test_main(self) -> None:
         """The plumbing commands print JSON."""
-        out = io.StringIO()
         suc = self.tmp / "suc.json"
         suc.write_text(json.dumps(self.config().raw()), encoding="utf-8")
-        with contextlib.redirect_stdout(out):
+        with capture_log() as (out, _):
             code = main_pull_project_config.main(["main_pull_project_config.py", str(suc), "pull-project-config", "seed", "--working-tree"])
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out.getvalue())["id"])
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with capture_log() as (_, err):
             code = main_pull_project_config.main(["main_pull_project_config.py", str(suc), "pull-project-config", "analyze", "../escape"])
         self.assertEqual(code, 1)
         self.assertIn("isn't a working directory id", err.getvalue())

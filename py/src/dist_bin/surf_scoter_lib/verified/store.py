@@ -28,7 +28,7 @@ import tempfile
 from collections.abc import Generator
 from pathlib import Path
 
-from .. import fileutil, jdata
+from .. import fileutil, jdata, log
 from ..err import VerifiedStoreErr
 from ..user_config import UserConfig
 
@@ -159,7 +159,7 @@ class VerifiedStore:
     def locked(self, timeout: float = LOCK_TIMEOUT_SECONDS) -> Generator[None]:
         """Hold the store's lock."""
         def waiting() -> None:
-            print(f"Waiting for another Surf Scoter command to finish with {self.root} ...")
+            log.detail(f"Waiting for another Surf Scoter command to finish with {self.root} ...")
 
         def check(fd: int) -> None:
             st = os.fstat(fd)

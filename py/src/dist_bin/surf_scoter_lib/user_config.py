@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import fileutil, jdata
+from . import fileutil, jdata, log
 from .err import ConfigErr
 
 # The few hard-coded items.
@@ -269,8 +269,8 @@ class UserConfig:
         """
         cmd = self.require_run(section, run, template) + list(extra_args)
         if echo == Echo.SHOW:
-            print(f"Running {cmd[0]}")
-            print(f"DEBUG {cmd}")
+            log.info(f"Running {cmd[0]}")
+            log.debug(f"{cmd}")
         return subprocess.run(  # nosec: B603  # Input validated on the call.
             cmd,
             stdout=subprocess.PIPE if Capture.STDOUT in capture else None,

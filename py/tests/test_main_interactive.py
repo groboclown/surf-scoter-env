@@ -8,12 +8,14 @@ import signal
 import sys
 import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import main_interactive
 from s_lib.interactive.helper import HOST, InteractiveCase
+from surf_scoter_lib import log
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.interactive import shell
 from surf_scoter_lib.interactive.jobs import Output
@@ -21,6 +23,16 @@ from surf_scoter_lib.interactive.shell import Line, Session, prompt_lines, run_i
 
 POSIX = os.name == "posix"
 WAIT_SECONDS = 10.0
+
+
+@contextlib.contextmanager
+def _log_to(stream: io.StringIO) -> Iterator[None]:
+    """The `log` output, standard and error, to `stream`."""
+    old = log.set_streams(stream, stream)
+    try:
+        yield
+    finally:
+        log.set_streams(*old)
 
 
 class SessionCase(InteractiveCase):
@@ -52,6 +64,8 @@ class SessionCase(InteractiveCase):
 
     def session(self, *, host: str | None = None, project: bool = True) -> Session:
         self.out, self.err = io.StringIO(), io.StringIO()
+        # The shell writes to its `Output`; the library, through `log`.
+        self.addCleanup(log.set_streams, *log.set_streams(self.out, self.err))
         with contextlib.redirect_stderr(self.err):
             session = Session(
                 self.config(self.cmdlets(), project=project), host=host,
@@ -92,7 +106,7 @@ class BuiltinsTest(SessionCase):
         """An assignment with a command, an unknown command, an unset variable."""
         session = self.session()
         for line, status, message in [
-            ("A=1 list-vars", "2", "can't run a command too"),
+            ("A=1 list-vars", "2", "can't also run a command"),
             ("zzz", "127", "`zzz`: unknown command"),
             ("host-port=1", "127", "unknown command"),
             ("echo $UNSET", "2", "`$UNSET` isn't set"),
@@ -306,7 +320,7 @@ class RunInteractiveTest(SessionCase):
     def run_session(self, text: str, init: Path | None = None) -> tuple[int, str]:
         out = io.StringIO()
         before = signal.getsignal(signal.SIGTERM) if POSIX else None
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), _log_to(out), \
              mock.patch.object(shell, "can_ask", return_value=False), \
              mock.patch.object(shell.sys, "stdin", io.StringIO(text)):
             code = run_interactive(self.config(self.cmdlets()), init=init, host=None)
@@ -355,7 +369,7 @@ class RunInteractiveTest(SessionCase):
         universal = self.tmp / "universal.json"
         universal.write_text(json.dumps(self.suc()), encoding="utf-8")
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), _log_to(out):
             self.assertEqual(main_interactive.main(
                 ["main_interactive.py", str(universal), "interactive", "--init", str(self.tmp / "none")]), 1)
             with mock.patch.object(main_interactive, "run_interactive", return_value=0) as ran:

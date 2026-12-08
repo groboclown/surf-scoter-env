@@ -6,10 +6,12 @@
 For a project with no Surf Scoter files yet, start from the distribution's template:
 
 ```shell
-scoter init           # Or `scoter init NAME` for another template.
+scoter init
+# Or, to use a specific source template
+scoter init NAME
 ```
 
-This never writes into your project.  It puts the template into your unlocked directory (it says where): a configuration of your own, for you to edit.  `scoter run` runs it as it is, with a warning that it's unreviewed, so you can try each change.  The template assumes Git (`vcs: git`) and the distribution's `dev-env` container as its parent; change what doesn't suit.
+This never writes into your project.  It puts the template into your unlocked directory (it says where).  The unlocked directory is a configuration of your own, for you to edit.  `scoter run` runs it as it is, with a warning that it's unreviewed, so you can try each change.  The template assumes Git (`vcs: git`) and the distribution's `dev-env` container as its parent.  Change what doesn't suit your needs.
 
 ### Container Environment Setup
 
@@ -25,8 +27,11 @@ To build the environment by hand, or to change the template's:
 When it works, review and store it:
 
 ```shell
-scoter lock           # Review what you made, and store it as your configuration.
-scoter write-project-config           # Write it into the project's `.surf-scoter.d`, to commit.
+# Review what you made, and store it as your configuration:
+scoter lock
+
+# Write it into the project's `.surf-scoter.d`, to commit:
+scoter write-project-config
 ```
 
 `scoter lock` shows the same review a pull does; until you approve it, nothing is stored.  `scoter lock --revert` throws your edits away instead.  `scoter write-project-config` shows the change as a patch and asks before writing; it never deletes a file and never writes your host file (where each command's program is on your computer).  Commit the result with your VCS: from then on, others `scoter pull-project-config` it.
@@ -36,10 +41,17 @@ scoter write-project-config           # Write it into the project's `.surf-scote
 Your configuration is yours: the project's files only suggest one.  To change it, unlock it, edit and run the copy, and lock it again:
 
 ```shell
-scoter unlock         # A copy of your configuration in use, to edit.
+# Move the configuration to a copy you can edit:
+scoter unlock
+
 # ... edit, and `scoter run`, as often as you like ...
-scoter lock           # Review and store it; or `scoter lock --revert`.
-scoter write-project-config           # Offer it to the project, if it's yours.
+
+# Review and store it:
+scoter lock
+# Alternatively, `scoter lock --revert`
+
+# Offer it to the project as suggestions to other users.
+scoter write-project-config
 ```
 
 While it's unlocked:

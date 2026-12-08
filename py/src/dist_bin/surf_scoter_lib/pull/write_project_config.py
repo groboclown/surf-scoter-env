@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .. import checks, fileutil, review, vcs_files
+from .. import checks, fileutil, log, review, vcs_files
 from ..user_config import UserConfig
 from ..verified import configs, lookup, snapshot
 from . import lifecycle, seed, workdir
@@ -384,8 +384,9 @@ def run(
     *,
     name: str | None = None,
     yes: bool = False,
-    ask: Callable[[str], str] = input,
-    say: Callable[[str], None] = print,
+    ask: Callable[[str], str] = log.ask,
+    ask_context: Callable[[str], None] = log.ask_context,
+    say: Callable[[str], None] = log.info,
 ) -> int:
     """Show the patch, ask, and write: 0 when it wrote everything it meant to."""
     pushed = plan(config, name)
@@ -399,7 +400,7 @@ def run(
             say(f"Warning: {warning}")
     else:
         for line in pushed.patch:
-            say(line)
+            ask_context(line)
         try:
             answer = ask(f"Write these files into {pushed.target}?  Type `yes`; Enter cancels: ")
         except EOFError:

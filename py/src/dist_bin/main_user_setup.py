@@ -18,6 +18,7 @@ from surf_scoter_lib import (
     defaults,
     fileutil,
     gen_parser,
+    log,
     setup_check,
 )
 from surf_scoter_lib.user_config import Capture
@@ -70,18 +71,17 @@ def check_setup(config: UserConfig) -> bool:
     refused = [f for f in findings if f.severity == checks.Severity.REFUSE]
     warned = [f for f in findings if f.severity == checks.Severity.WARN]
     if refused:
-        print(
+        log.error(
             "Some of your setup's programs could run a project's code, or another user's, "
             "on your computer, with your privileges.  `scoter run` won't start until you "
-            "fix these in your setup files:",
-            file=sys.stderr,
+            "fix these in your setup files:"
         )
         for finding in refused:
-            print(f"  * {finding.key}: {finding.message}", file=sys.stderr)
+            log.error(f"  * {finding.key}: {finding.message}")
     for finding in warned:
-        print(f"Warning: {finding.key}: {finding.message}", file=sys.stderr)
+        log.warning(f"Warning: {finding.key}: {finding.message}")
     if not refused:
-        print("Good.  None of your setup's programs can come from a project, or be changed by another user.")
+        log.info("Good.  None of your setup's programs can come from a project, or be changed by another user.")
     return not refused
 
 
@@ -94,14 +94,14 @@ def report_host_command_checks(config: UserConfig) -> None:
     report = setup_check.host_command_report(config)
     count = len(config.host_command_checks())
     if not report:
-        print(f"Your setup has {count} host command checks, none of them relaxed or replaced.")
+        log.info(f"Your setup has {count} host command checks, none of them relaxed or replaced.")
         return
-    print(
+    log.info(
         f"Your setup has {count} host command checks.  "
         "Some of them are relaxed, replaced or removed; check these are still what you want:"
     )
     for line in report:
-        print(f"  * {line}")
+        log.info(f"  * {line}")
 
 
 def report_guarded_settings(config: UserConfig) -> None:
@@ -116,11 +116,11 @@ def report_guarded_settings(config: UserConfig) -> None:
         *compose.own_files(config),
     ]
     if not report:
-        print("Good.  Your setup changes none of the guarded settings.")
+        log.info("Good.  Your setup changes none of the guarded settings.")
         return
-    print("Your setup changes these guarded settings; check each is what you want:")
+    log.info("Your setup changes these guarded settings; check each is what you want:")
     for line in report:
-        print(f"  * {line}")
+        log.info(f"  * {line}")
 
 
 def ensure_private_dir(directory: Path) -> None:
@@ -160,7 +160,7 @@ def gen_key_pair(config: UserConfig, interactive: Interaction) -> None:
             fileutil.rm(key_file)
             fileutil.rm(pub_key_file)
     if key_file.exists() or pub_key_file.exists():
-        print(f"The key file pair ('{key_file}' and '{pub_key_file}') exist; skipping creation.")
+        log.info(f"The key file pair ('{key_file}' and '{pub_key_file}') exist; skipping creation.")
     else:
         # Creating a key pair when they don't already exist is safe.
         answer = _read_user_input(
@@ -169,11 +169,11 @@ def gen_key_pair(config: UserConfig, interactive: Interaction) -> None:
             "y",
         )
         if answer and answer[0] == "y":
-            print("Generating the key pair.")
+            log.info("Generating the key pair.")
             ensure_private_dir(key_file.parent)
             config.run_command("ssh", "mk-key", capture=Capture.NONE)
         else:
-            print(
+            log.info(
                 f"The ssh key pair ('{key_file}' and '{pub_key_file}') "
                 f"don't exist, and the dev container won't work until they do."
             )
@@ -183,7 +183,7 @@ def ensure_ssh_config(config: UserConfig, interactive: Interaction) -> None:
     """Ensure the ssh config file exists, private to the user."""
     ssh_config_file = config.require_path("ssh", "config-file")
     if ssh_config_file.is_file():
-        print(f"Good.  You already have the ssh config file ({ssh_config_file})")
+        log.info(f"Good.  You already have the ssh config file ({ssh_config_file})")
     elif ssh_config_file.exists():
         answer = _read_user_input(
             f"Your ssh config ({ssh_config_file}) exists but isn't a file.  "
@@ -207,9 +207,9 @@ def ensure_ssh_config(config: UserConfig, interactive: Interaction) -> None:
             if answer and answer[0] == "y":
                 os.chmod(ssh_config_file, fileutil.MODE_USER_RW)
                 mode = os.stat(ssh_config_file).st_mode
-                print(f"Changed the file ({ssh_config_file}) permissions to {mode:o}")
+                log.info(f"Changed the file ({ssh_config_file}) permissions to {mode:o}")
         else:
-            print("... and that config file has the right permissions.")
+            log.info("... and that config file has the right permissions.")
     if not ssh_config_file.is_file():
         # Unlike the others, creating the file is a safe option.
         answer = _read_user_input(
@@ -222,7 +222,7 @@ def ensure_ssh_config(config: UserConfig, interactive: Interaction) -> None:
         if answer and answer[0] == "y":
             ensure_private_dir(ssh_config_file.parent)
             fileutil.touch(ssh_config_file, fileutil.MODE_USER_RW)
-            print(f"Created an empty ssh config file ({ssh_config_file})")
+            log.info(f"Created an empty ssh config file ({ssh_config_file})")
 
 
 def ensure_ssh_known_hosts(config: UserConfig, interactive: Interaction) -> None:
@@ -236,10 +236,10 @@ def ensure_ssh_known_hosts(config: UserConfig, interactive: Interaction) -> None
             "n"
         )
         if answer and answer[0] == "y":
-            print(f"Removing whatever lives at {known_hosts_file}")
+            log.info(f"Removing whatever lives at {known_hosts_file}")
             fileutil.rm(known_hosts_file)
             if known_hosts_file.exists():
-                print("Couldn't remove it.")
+                log.error("Couldn't remove it.")
                 return
     if not known_hosts_file.is_file():
         # An empty known-hosts file is fine.
@@ -295,7 +295,7 @@ def _read_user_input(
     """Used for reading simple multiple-choice questions, not free-form text."""
     if interactive == Interaction.ASK:
         try:
-            line = input(prompt + " ")
+            line = log.ask(prompt + " ")
         except EOFError:
             return None
         line = line.strip()

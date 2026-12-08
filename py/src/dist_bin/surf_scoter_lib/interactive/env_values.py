@@ -8,10 +8,10 @@ reservation as it starts, with only the host, its ssh port and user, and the
 project directory, and then, once it has built everything, the whole record.
 A value the reservation doesn't have yet is an error until then.
 """
-import sys
 import time
 from collections.abc import Callable, Iterable
 
+from .. import log
 from ..active_env import ActiveEnvironmentSet, EnvironmentDesc
 from ..err import SurfScoterErr
 from ..running_env import choose_environment, wait_for_container
@@ -102,18 +102,18 @@ def wait_env(config: UserConfig, host: str | None, timeout_sec: float) -> int:
         if env is not None and env.suc:
             break
         if not said:
-            print("Waiting for the environment's `scoter run` to build it...")
+            log.detail("Waiting for the environment's `scoter run` to build it...")
             said = True
         if time.time() >= end_at:
-            print("The environment didn't start in time.", file=sys.stderr)
+            log.error("The environment didn't start in time.")
             return 1
         time.sleep(WAIT_POLL_SECONDS)
-    print(f"Waiting for {env.host}'s container to run...")
+    log.detail(f"Waiting for {env.host}'s container to run...")
     if not wait_for_container(UserConfig(env.suc), env.dev_env_name, max(end_at - time.time(), 0.0),
                               echo=Echo.QUIET):
-        print(f"{env.host}'s container didn't run in time.", file=sys.stderr)
+        log.error(f"{env.host}'s container didn't run in time.")
         return 1
-    print(f"{env.host} is running.")
+    log.detail(f"{env.host} is running.")
     return 0
 
 

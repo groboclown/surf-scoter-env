@@ -1,7 +1,5 @@
 #SPDX:MIT
 """Test the main_fetch script."""
-import contextlib
-import io
 import json
 import os
 import shutil
@@ -13,6 +11,8 @@ from pathlib import Path
 import main_fetch
 from surf_scoter_lib.active_env import ActiveEnvironmentSet, EnvironmentDesc
 from surf_scoter_lib.user_config import UserConfig
+
+from .log_capture import capture_log
 
 # Records its working directory and arguments in the file named by RECORD,
 # and exits with EXIT (0 by default).
@@ -117,13 +117,12 @@ class FetchTest(unittest.TestCase):
             self.assertTrue(dest.is_dir())
             return None if staged is None else (UserConfig(staged), "`default`, in use")
 
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with capture_log() as (out, err):
             code = main_fetch.run_fetch(
                 UserConfig(self.found(project=project)), branches=branches, host=host, vcs=vcs,
                 show=show, stage=stage,
             )
-        return code, out.getvalue()
+        return code, out.getvalue() + err.getvalue()
 
     def ran(self) -> list[list[str]]:
         if not self.record.exists():

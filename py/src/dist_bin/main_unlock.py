@@ -11,7 +11,7 @@ then runs it, with a warning; `scoter lock` reviews and stores it, and
 import sys
 from collections.abc import Sequence
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, review
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, log, review
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.pull import lifecycle
 
@@ -35,9 +35,9 @@ def main(argv: Sequence[str]) -> int:
     try:
         root = lifecycle.unlock(config, template=args.from_template, replace=args.replace)
     except (OSError, SurfScoterErr) as err:
-        print(review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=review.clean_err)
         return 1
-    print(f"Unlocked: edit {root / 'files'}.  `scoter lock` reviews and stores it; `scoter lock --revert` drops it.")
+    log.info(f"Unlocked: edit {root / 'files'}.  `scoter lock` reviews and stores it; `scoter lock --revert` drops it.")
     return 0
 
 

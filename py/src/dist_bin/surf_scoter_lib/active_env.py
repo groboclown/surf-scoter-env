@@ -18,12 +18,11 @@ import datetime
 import json
 import os
 import stat
-import sys
 from collections.abc import Generator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import fileutil, jdata
+from . import fileutil, jdata, log
 from .err import ActiveEnvErr, LockTimeoutErr
 
 MAX_FILE_BYTES = 1024 * 1024 * 10
@@ -208,10 +207,7 @@ class ActiveEnvironmentSet:
         _allow_old_lock_file(lock_file)
 
         def waiting() -> None:
-            print(
-                "Waiting for another Surf Scoter command to finish with the active environments...",
-                file=sys.stderr,
-            )
+            log.info("Waiting for another Surf Scoter command to finish with the active environments...")
 
         try:
             with fileutil.exclusive_lock(lock_file, timeout=timeout, on_wait=waiting):

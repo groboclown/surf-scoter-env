@@ -1,7 +1,6 @@
 #SPDX:MIT
 """Test the active environments file."""
 import contextlib
-import io
 import json
 import os
 import shutil
@@ -12,6 +11,8 @@ from pathlib import Path
 from surf_scoter_lib import fileutil
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import ActiveEnvErr
+
+from ..log_capture import capture_log
 
 POSIX = not fileutil.is_windows()
 
@@ -110,7 +111,7 @@ class ActiveEnvTest(unittest.TestCase):
         # Entered in order: the other command's lock first.
         with (
             fileutil.exclusive_lock(self.lock),
-            contextlib.redirect_stderr(io.StringIO()),
+            capture_log(),
             self.assertRaisesRegex(ActiveEnvErr, "held the lock"),
             self.locked(timeout=0.3),
         ):

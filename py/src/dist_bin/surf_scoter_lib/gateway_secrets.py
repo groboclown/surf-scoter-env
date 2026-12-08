@@ -40,14 +40,13 @@ import re
 import shutil
 import stat
 import subprocess  # nosec: B404  # Runs the store's commands, as the user asked.
-import sys
 import time
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gateway, setup_check, universal
+from . import gateway, log, setup_check, universal
 from .err import SurfScoterErr
 from .user_config import Capture, Echo, OnError, UserConfig
 
@@ -303,10 +302,13 @@ def _now() -> datetime.datetime:
 
 def _show(res: "subprocess.CompletedProcess[bytes]") -> None:
     """What `inject` (or the container tool) said, on its last try: never a value."""
-    for stream, out in ((res.stdout, sys.stdout), (res.stderr, sys.stderr)):
+    # Code quality note: this shows the secret *name*, not the value (as the doc above remarks).
+    # This name is considered safe enough to pass to the decidedly *not* safe dev environment.
+    # This is called when something went wrong, so 'warning' level is appropriate.
+    for stream, say in ((res.stdout, log.warning), (res.stderr, log.error)):
         text = (stream or b"").decode("utf-8", "replace").strip()
         if text:
-            print(text, file=out)
+            say(text)
 
 
 def inject(config: UserConfig, container: str, data: bytes, injector: Injector) -> bool:
@@ -319,7 +321,7 @@ def inject(config: UserConfig, container: str, data: bytes, injector: Injector) 
     while True:
         status, started = container_state(config, container)
         if status in ("exited", "dead", "stopped"):
-            print(f"The network gateway ({container}) isn't running ({status}).", file=sys.stderr)
+            log.error(f"The network gateway ({container}) isn't running ({status}).")
             return False
         if status == "running":
             res = config.run_command(
@@ -341,11 +343,10 @@ def inject(config: UserConfig, container: str, data: bytes, injector: Injector) 
                 and age is not None and age > SOCKET_WINDOW_SECONDS
             ):
                 _show(res)
-                print(
+                log.error(
                     f"The network gateway has run for {int(age)} seconds without its socket: it already "
                     "has its secrets (it takes one delivery), or it didn't start right.  Restart it "
                     "to give them again.",
-                    file=sys.stderr,
                 )
                 return False
             # Otherwise its socket isn't there yet, or the container doesn't
@@ -353,14 +354,13 @@ def inject(config: UserConfig, container: str, data: bytes, injector: Injector) 
         if time.monotonic() >= deadline:
             if last is not None:
                 _show(last)
-            print(
+            log.error(
                 f"The network gateway ({container}) didn't take its secrets within "
                 f"{wait:g} seconds (`dev-env: values: {START_SECONDS_KEY}`).",
-                file=sys.stderr,
             )
             return False
         if not said:
-            print("Waiting for the network gateway to start...")
+            log.detail("Waiting for the network gateway to start...")
             said = True
         time.sleep(POLL_SECONDS)
 
@@ -370,23 +370,24 @@ def run(argv: Sequence[str], injector: Injector) -> int:
     CONTAINER`: give the gateway in CONTAINER the secrets the egress rules
     name, from the secret store, with `injector`.  Its exit code."""
     if len(argv) != 3:
-        print(f"Usage: {argv[0] if argv else 'gateway_postrun.py'} UNIVERSAL.json CONTAINER", file=sys.stderr)
+        log.error(f"Usage: {argv[0] if argv else 'gateway_postrun.py'} UNIVERSAL.json CONTAINER")
         return EXIT_ERROR
     try:
         config = universal.read_universal(argv[1])
         names = secret_names(config)
     except (ValueError, SurfScoterErr) as err:  # A bad rule is a `ValueError` (`gateway.RuleErr`).
-        print(f"{argv[0]}: {err}", file=sys.stderr)
+        log.error(argv[0], err=err)
         return EXIT_ERROR
     if injector.skip_without_names and not names:
         return 0
     try:
         data = payload(config, names, injector.allow_token)
     except (OSError, SurfScoterErr) as err:
-        print(f"Can't give the network gateway its secrets: {err}", file=sys.stderr)
+        log.error("Can't give the network gateway its secrets", err=err)
         return EXIT_FAILED
-    print(f"Giving the network gateway {len(names)} secret(s): {', '.join(names) or 'none'}")
+    # Show secret names, not values.  As remarked above, these are safe values.
+    log.detail(f"Giving the network gateway {len(names)} secret(s): {', '.join(names) or 'none'}")
     if not inject(config, argv[2], data, injector):
-        print("The network gateway didn't take its secrets.", file=sys.stderr)
+        log.error("The network gateway didn't take its secrets.")
         return EXIT_FAILED
     return 0

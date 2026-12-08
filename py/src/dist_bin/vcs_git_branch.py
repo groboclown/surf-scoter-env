@@ -18,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from surf_scoter_lib import fileutil
+from surf_scoter_lib import fileutil, log
 
 MAX_FILE_BYTES = 4096
 # A commit id's length in hex digits: SHA-1, and SHA-256.
@@ -79,11 +79,11 @@ def current_branch(root: Path) -> str | None:
 def main(argv: Sequence[str]) -> int:
     """CLI entrypoint."""
     if len(argv) != 2:
-        print(f"Usage: {argv[0] if argv else 'vcs_git_branch.py'} ROOT", file=sys.stderr)
+        log.error(f"Usage: {argv[0] if argv else 'vcs_git_branch.py'} ROOT")
         return 2
     branch = current_branch(Path(argv[1]))
     if branch is not None:
-        print(branch)
+        log.required(branch)
     return 0
 
 

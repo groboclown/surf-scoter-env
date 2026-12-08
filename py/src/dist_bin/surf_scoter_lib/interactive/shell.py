@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import log
 from ..argutil import can_ask
 from ..err import ConfigErr, SurfScoterErr
 from ..subcommand import suc_file
@@ -60,6 +61,7 @@ BUILTINS: dict[str, tuple[str, str]] = {
     "ifz": ("ifz VALUE COMMAND [ARG ...]", "Run the command when VALUE is 0, such as `ifz $? ...`."),
     "ifn": ("ifn VALUE COMMAND [ARG ...]", "Run the command when VALUE isn't 0."),
     "list-jobs": ("list-jobs", "List the background jobs."),
+    "log-level": ("log-level error|warn|info|verbose|debug|trace", "Set the current logging level."),
     "kill": ("kill JOB-ID", "Stop a background job; `kill $!` stops the last one started."),
     "wait-env": (
         "wait-env [SECONDS]",
@@ -95,6 +97,9 @@ def prompt_lines(output: Output) -> Iterator[Line]:
 
     Ctrl-C at the prompt drops the line being typed; it doesn't end the session.
     """
+    # Note: this skips the use of the 'log' module.  For the purposes of the
+    #       interactive shell, that's fine.  Future People may disagree, and can
+    #       come up with an alternative approach.
     while True:
         try:
             text = input(PROMPT)
@@ -128,6 +133,7 @@ class Session:
             "ifz": lambda args: self._if(args, zero=True),
             "ifn": lambda args: self._if(args, zero=False),
             "list-jobs": self._list_jobs,
+            "log-level": self._log_level,
             "kill": self._kill,
             "wait-env": self._wait_env,
         }
@@ -179,7 +185,7 @@ class Session:
         assignments = [_assignment(word) for word in words]
         if assignments[0] is not None:
             if any(a is None for a in assignments):
-                self._error("a line that sets variables (`NAME=VALUE`) can't run a command too")
+                self._error("a line that sets variables (`NAME=VALUE`) can't also run a command")
                 return EXIT_USAGE
             for name, value in (a for a in assignments if a is not None):
                 self.variables[name] = value
@@ -333,6 +339,28 @@ class Session:
         if not self.jobs.jobs:
             self.output.say("No background jobs.")
         self.jobs.prune()
+        return EXIT_OK
+
+    def _log_level(self, args: Sequence[Word]) -> int:
+        if len(args) != 1:
+            self._error("usage: " + BUILTINS["log-level"][0])
+            return EXIT_USAGE
+        level = args[0].text.lower()
+        if level in ("silent", "error", "err", "e"):
+            log.set_level(log.NOTICE)
+        elif level in ("quiet", "q", "warning", "warn", "w"):
+            log.set_level(log.WARNING)
+        elif level in ("info", "i"):
+            log.set_level(log.INFO)
+        elif level in ("verbose", "v"):
+            log.set_level(log.VERBOSE)
+        elif level in ("debug", "d"):
+            log.set_level(log.USER_DEBUG)
+        elif level in ("trace", "t"):
+            log.set_level(log.CONTRIB_DEBUG)
+        else:
+            self._error("usage: " + BUILTINS["log-level"][0])
+            return EXIT_FAILED
         return EXIT_OK
 
     def _kill(self, args: Sequence[Word]) -> int:

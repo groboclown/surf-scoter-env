@@ -33,6 +33,7 @@ from surf_scoter_lib import (
     argutil,
     cleanup,
     gen_parser,
+    log,
     review,
     run_config,
     ssh_hosts,
@@ -127,13 +128,13 @@ def find(config: UserConfig, now: datetime.datetime, *, extras: Extras) -> Found
     return found
 
 
-def show(found: Found) -> None:
-    """List what was found, by kind."""
+def show(found: Found, say: Callable[[str], None] = log.info) -> None:
+    """List what was found, by kind, with `say`."""
     def section(title: str, lines: Sequence[str]) -> None:
         if lines:
-            print(f"{title}:")
+            say(f"{title}:")
             for line in lines:
-                print("  " + review.clean(line))
+                say("  " + review.clean(line))
 
     section("Environments whose `scoter run` is gone (stopped as `scoter kill` does; their project state kept)", [
         f"{env.host}  {'running' if env.suc else 'reserved'}  {env.project_dir or '-'}  since {env.created_at}"
@@ -162,12 +163,12 @@ def show(found: Found) -> None:
         found.ssh,
     )
     if found.ssh_kept:
-        print(
+        say(
             f"Your ssh config has {found.ssh_kept} entr{'ies' if found.ssh_kept != 1 else 'y'} for "
             "environments that aren't running, kept as `ssh: values: config-cleanup: no` says."
         )
     if found.ssh_problem:
-        print(f"Your ssh config wasn't looked at: {review.clean(found.ssh_problem)}")
+        say(f"Your ssh config wasn't looked at: {review.clean(found.ssh_problem)}")
 
 
 def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
@@ -179,7 +180,7 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
         try:
             call()
         except (OSError, SurfScoterErr) as err:
-            print(f"Couldn't remove {what}: {review.clean(str(err))}", file=sys.stderr)
+            log.error(f"Couldn't remove {what}", err=err, describe=review.clean_err)
             failed = True
 
     for env in found.stale:
@@ -197,7 +198,7 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
     for gone in found.gone:
         def remove_gone(env: config_remove.Environment = gone) -> None:
             removed = cleanup.remove_gone_project(env, run_config.running_config_ids(config))
-            print(f"Removed {len(removed)} configuration{'s' if len(removed) != 1 else ''} of {env.project_dir}.")
+            log.info(f"Removed {len(removed)} configuration{'s' if len(removed) != 1 else ''} of {env.project_dir}.")
         step(gone.project_dir, remove_gone)
     if found.verified_store is not None:
         verified_store = found.verified_store
@@ -205,7 +206,7 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
         def retired() -> None:
             count = cleanup.remove_retired(verified_store, run_config.running_config_ids(config))
             if count:
-                print(f"Removed {count} configuration{'s' if count != 1 else ''} removed or replaced while a run used it.")
+                log.info(f"Removed {count} configuration{'s' if count != 1 else ''} removed or replaced while a run used it.")
         step("the configurations no run uses any more", retired)
 
         def leftovers() -> None:
@@ -213,19 +214,19 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
             if cleanup.find_store_leftovers(verified_store):
                 removed = cleanup.remove_store_leftovers(verified_store)
                 for line in removed.describe():
-                    print(f"Removed {line}.")
+                    log.info(f"Removed {line}.")
         step("the verified store's leftovers", leftovers)
     if found.project_state:
         step("the project state", lambda: _say_removed(cleanup.remove_project_state(config, found.project_state)))
     if found.persistent_stores:
         def stores() -> None:
             for name in cleanup.remove_persistent_stores(config, found.persistent_stores):
-                print(f"Removed {name}.")
+                log.info(f"Removed {name}.")
         step("the persistent stores", stores)
     if found.images:
         def images() -> None:
             for name in cleanup.remove_images(config, found.images):
-                print(f"Removed {name}.")
+                log.info(f"Removed {name}.")
         step("the images", images)
     if found.ssh and found.ssh_mode == ssh_hosts.CLEANUP_AUTO:
         step("the ssh config entries", lambda: _say_ssh_removed(config, found.ssh))
@@ -234,27 +235,26 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
 
 def _say_ssh_removed(config: UserConfig, hosts: Sequence[str]) -> None:
     for host in ssh_hosts.remove_hosts(config, hosts):
-        print(f"Removed the ssh entries for {host}.")
+        log.info(f"Removed the ssh entries for {host}.")
 
 
 def _ask(ask: Callable[[str], str] | None, prompt: str, without: str) -> bool:
     """Whether the user says yes; without a terminal to ask at (and no `ask`), no, saying `without`."""
     if ask is None:
         if not argutil.can_ask():
-            print(without)
+            log.info(without)
             return False
-        ask = input
+        ask = log.ask
     try:
         answer = ask(prompt).strip().lower()
     except (EOFError, KeyboardInterrupt):
-        print()
         answer = ""
     return answer in ("y", "yes")
 
 
 def _say_removed(paths: Sequence[Path]) -> None:
     for path in paths:
-        print(f"Removed {path}.")
+        log.info(f"Removed {path}.")
 
 
 def run_cleanup(
@@ -263,29 +263,37 @@ def run_cleanup(
     extras: Extras = Extras.NONE,
     confirm: Confirm = Confirm.ASK,
     ask: Callable[[str], str] | None = None,
+    ask_context: Callable[[str], None] = log.ask_context,
 ) -> int:
-    """List what there is to clean up, then remove it: with `Confirm.FORCE`, or when the user says so."""
+    """List what there is to clean up, then remove it: with `Confirm.FORCE`, or when the user says so.
+
+    When it will ask, the list goes with `ask_context`, beside the question.
+    """
     now = datetime.datetime.now(datetime.UTC)
     try:
         found = find(config, now, extras=extras)
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't look for what to clean up: {review.clean(str(err))}", file=sys.stderr)
+        log.error("Couldn't look for what to clean up", err=err, describe=review.clean_err)
         return 1
     if not found:
-        print("Nothing to clean up.")
+        log.info("Nothing to clean up.")
         # What it didn't look at, or keeps.
         show(found)
         return 0
-    show(found)
+    removing = found.others() or (found.ssh and found.ssh_mode == ssh_hosts.CLEANUP_AUTO)
+    asking = confirm != Confirm.DRY_RUN and (ask is not None or argutil.can_ask()) and (
+        (confirm == Confirm.ASK and removing) or (found.ssh and found.ssh_mode == ssh_hosts.CLEANUP_ASK)
+    )
+    show(found, ask_context if asking else log.info)
     if confirm == Confirm.DRY_RUN:
-        print("Nothing was removed (--dry-run).")
+        log.notice("Nothing was removed (--dry-run).")
         return 0
     code = 0
-    if found.others() or (found.ssh and found.ssh_mode == ssh_hosts.CLEANUP_AUTO):
+    if removing:
         if confirm == Confirm.FORCE or _ask(ask, PROMPT, "Nothing was removed: give --force to remove these without being asked."):
             code = remove(config, found, now)
         else:
-            print("Nothing was removed.")
+            log.info("Nothing was removed.")
             return 0
     if found.ssh and found.ssh_mode == ssh_hosts.CLEANUP_ASK:
         # `ask` is the user's say over their ssh config: `--force` doesn't answer for them.
@@ -293,10 +301,10 @@ def run_cleanup(
             try:
                 _say_ssh_removed(config, found.ssh)
             except (OSError, SurfScoterErr) as err:
-                print(f"Couldn't remove the ssh config entries: {review.clean(str(err))}", file=sys.stderr)
+                log.error("Couldn't remove the ssh config entries", err=err, describe=review.clean_err)
                 code = 1
         else:
-            print("The ssh config entries were kept.")
+            log.info("The ssh config entries were kept.")
     return code
 
 

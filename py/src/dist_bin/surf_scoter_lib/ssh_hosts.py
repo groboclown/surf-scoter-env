@@ -14,10 +14,9 @@ marked blocks no running environment has.
 """
 import re
 import shlex
-import sys
 from collections.abc import Callable, Iterable
 
-from . import argutil, fileutil
+from . import argutil, fileutil, log
 from .err import ConfigErr
 from .ssh_config import SshConfig
 from .user_config import Capture, Echo, OnError, UserConfig
@@ -155,16 +154,12 @@ def release(
     if mode == CLEANUP_ASK:
         if ask is None:
             if not argutil.can_ask():
-                print(
-                    f"Kept the ssh entries for {host}; `scoter cleanup` can remove them later.",
-                    file=sys.stderr,
-                )
+                log.detail(f"Kept the ssh entries for {host}; `scoter cleanup` can remove them later.")
                 return False
-            ask = input
+            ask = log.ask
         try:
             answer = ask(f"Remove the ssh config entry for {host}? [y/N]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
-            print()
             answer = ""
         if answer not in ("y", "yes"):
             return False

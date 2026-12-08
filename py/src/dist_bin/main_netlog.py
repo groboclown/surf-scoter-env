@@ -18,7 +18,7 @@ import sys
 import time
 from collections.abc import Iterable, Sequence
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, netlog
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, UserConfig, gen_parser, log, netlog
 from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.running_env import choose_environment
@@ -41,7 +41,7 @@ def _log_lines(config: UserConfig, container: str) -> list[str] | None:
 
 def _show(events: Iterable[netlog.Event], as_json: bool) -> None:
     for event in events:
-        print(json.dumps(event.to_json()) if as_json else event.line(), flush=True)
+        log.required(json.dumps(event.to_json()) if as_json else event.line(), flush=True)
 
 
 def _follow_stream(config: UserConfig, container: str, parser: netlog.Parser, as_json: bool) -> int:
@@ -69,7 +69,7 @@ def _follow_poll(config: UserConfig, container: str, parser: netlog.Parser, as_j
     while True:
         lines = _log_lines(config, container)
         if lines is None:
-            print(f"Can't read the gateway's log ({container}); has the environment stopped?", file=sys.stderr)
+            log.error(f"Can't read the gateway's log ({container}); has the environment stopped?")
             return 1
         _show(
             (event for event in map(parser, (line for line in lines if line not in before)) if event is not None),
@@ -85,19 +85,19 @@ def run_netlog(config: UserConfig, host: str | None, *, follow: bool, as_json: b
         file = config.require_path("scoter", "running-envs")
         env = choose_environment(config, ActiveEnvironmentSet.read(file), host)
     except SurfScoterErr as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return 1
     if env is None:
         return 1
     if not env.suc:
-        print(f"{env.host} is only reserved: it has no gateway yet.", file=sys.stderr)
+        log.error(f"{env.host} is only reserved: it has no gateway yet.")
         return 1
     # The gateway, and the commands, the environment runs with.
     recorded = UserConfig(env.suc)
     name = recorded.require_value("dev-env", "network-gateway-name")
     parser = netlog.PARSERS.get(name)
     if parser is None:
-        print(f"There's no reader for the `{name}` gateway's log; it reads {', '.join(sorted(netlog.PARSERS))}.", file=sys.stderr)
+        log.error(f"There's no reader for the `{name}` gateway's log; it reads {', '.join(sorted(netlog.PARSERS))}.")
         return 1
     container = env.network_gateway_name
     try:
@@ -109,15 +109,15 @@ def run_netlog(config: UserConfig, host: str | None, *, follow: bool, as_json: b
         return 0
     lines = _log_lines(recorded, container)
     if lines is None:
-        print(f"Can't read the gateway's log ({container}).", file=sys.stderr)
+        log.error(f"Can't read the gateway's log ({container}).")
         return 1
     events = netlog.parse(lines, parser)
     if as_json:
-        print(json.dumps([event.to_json() for event in events], indent=2))
+        log.required(json.dumps([event.to_json() for event in events], indent=2))
     else:
-        print(f"{env.host}: the {name} gateway's log, {len(events)} events.")
+        log.required(f"{env.host}: the {name} gateway's log, {len(events)} events.")
         for line in netlog.summarize(events).lines():
-            print(line)
+            log.required(line)
     return 0
 
 

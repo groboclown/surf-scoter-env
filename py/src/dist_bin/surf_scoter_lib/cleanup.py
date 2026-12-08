@@ -30,12 +30,11 @@ guards what it removes, and removes only what's still as it was found.
 import datetime
 import os
 import stat
-import sys
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import fileutil, persistent_store
+from . import fileutil, log, persistent_store
 from .active_env import ActiveEnvironmentSet, EnvironmentDesc
 from .user_config import Echo, OnError, UserConfig
 from .verified import configs, remove, store
@@ -428,7 +427,7 @@ def remove_persistent_stores(config: UserConfig, names: Iterable[str]) -> list[s
             if persistent_store.remove(config, name):
                 removed.append(name)
             else:
-                print(f"Couldn't remove the volume {name}.", file=sys.stderr)
+                log.error(f"Couldn't remove the volume {name}.")
     return removed
 
 
@@ -486,6 +485,6 @@ def remove_images(config: UserConfig, names: Iterable[str]) -> list[str]:
         if res.returncode == 0:
             removed.append(name)
         else:
-            print(f"Couldn't remove the image {name}.", file=sys.stderr)
+            log.error(f"Couldn't remove the image {name}.")
     config.run_command("docker", "prune-images", on_error=OnError.RETURN, echo=Echo.QUIET)
     return removed

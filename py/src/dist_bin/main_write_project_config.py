@@ -11,7 +11,7 @@ VCS.  For project owners.
 import sys
 from collections.abc import Sequence
 
-from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, review
+from surf_scoter_lib import BAD_EXECUTION_ARGS_CODE, gen_parser, log, review
 from surf_scoter_lib.argutil import can_ask
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.pull import write_project_config
@@ -31,13 +31,12 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--name", default=None, help="Write this configuration instead of the one in use.")
     args = parser.parse_args(argv)
     if not args.yes and not can_ask():
-        print("This shows a patch and asks first, which needs a terminal; give --yes to write without asking.",
-              file=sys.stderr)
+        log.error("This shows a patch and asks first, which needs a terminal; give --yes to write without asking.")
         return 1
     try:
         return write_project_config.run(config, name=args.name, yes=args.yes)
     except (OSError, SurfScoterErr) as err:
-        print(review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=review.clean_err)
         return 1
 
 

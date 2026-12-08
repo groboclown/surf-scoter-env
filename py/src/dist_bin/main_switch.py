@@ -14,6 +14,7 @@ from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     gen_parser,
     generator,
+    log,
     review,
     run_config,
 )
@@ -31,9 +32,9 @@ def main(argv: Sequence[str]) -> int:
     try:
         chosen = lifecycle.switch(config, args.name, generate=generator.run)
     except (OSError, SurfScoterErr) as err:
-        print(str(err) if isinstance(err, run_config.RunRefused) else review.clean(str(err)), file=sys.stderr)
+        log.error(err=err, describe=str if isinstance(err, run_config.RunRefused) else review.clean_err)
         return 1
-    print(f"Now using `{review.clean(chosen.name)}` ({chosen.id}).")
+    log.info(f"Now using `{review.clean(chosen.name)}` ({chosen.id}).")
     return 0
 
 

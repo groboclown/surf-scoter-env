@@ -18,6 +18,7 @@ from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
     gen_parser,
+    log,
     review,
     run_config,
 )
@@ -38,7 +39,7 @@ def run_remove(
     try:
         verified_store = remove.open_store(config)
         if verified_store is None:
-            print("You have no configurations: there's nothing to remove.")
+            log.info("You have no configurations: there's nothing to remove.")
             return 1 if names else 0
         chosen = {env: [c.id for c in found] for env, found in remove.find_ids(verified_store, names).items()}
         by_id = {i for ids in chosen.values() for i in ids}
@@ -46,30 +47,30 @@ def run_remove(
         env = remove.environment(config, verified_store)
         running = run_config.running_config_ids(config)
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't read your configurations: {review.clean(str(err))}", file=sys.stderr)
+        log.error("Couldn't read your configurations", err=err, describe=review.clean_err)
         return 1
 
     if rest or everything or not names:
         # Names, `--all` and the listing are the current project's.
         if env is None:
-            print(NO_PROJECT, file=sys.stderr)
+            log.error(NO_PROJECT)
             return 1
         link = env.link()
         if not names and not everything:
             listed = env.configs()
             if not listed:
-                print("This project has no configurations: there's nothing to remove.")
+                log.info("This project has no configurations: there's nothing to remove.")
                 return 0
-            print(f"The configurations of {review.clean(env.project_dir)}, newest first:")
+            log.info(f"The configurations of {review.clean(env.project_dir)}, newest first:")
             for found in listed:
-                print("  " + review.clean(remove.describe(found, link)))
-            print("Remove them by name or id (`scoter remove NAME...`), or all (`--all`).")
+                log.required("  " + review.clean(remove.describe(found, link)))
+            log.info("Remove them by name or id (`scoter remove NAME...`), or all (`--all`).")
             return 0
         selected, unmatched = remove.select(env, rest)
         if unmatched:
             for name in unmatched:
-                print(f"No configuration of this project is named, or has the id, `{review.clean(name)}`.", file=sys.stderr)
-            print("Nothing was removed.", file=sys.stderr)
+                log.error(f"No configuration of this project is named, or has the id, `{review.clean(name)}`.")
+            log.error("Nothing was removed.")
             return 1
         chosen.setdefault(env, [])
         chosen[env] = [*chosen[env], *(c.id for c in selected if c.id not in chosen[env])]
@@ -80,14 +81,14 @@ def run_remove(
             done = remove.remove(found_env, ids, running, everything=everything and found_env == env)
             removed.extend((found_env.project_dir, i) for i in done)
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't remove them: {review.clean(str(err))}", file=sys.stderr)
+        log.error("Couldn't remove them", err=err, describe=review.clean_err)
         if removed:
-            print(f"Removed {len(removed)} before that.", file=sys.stderr)
+            log.error(f"Removed {len(removed)} before that.")
         return 1
-    print(f"Removed {len(removed)}:")
+    log.info(f"Removed {len(removed)}:")
     for project_dir, config_id in removed:
-        print(f"  {review.clean(project_dir)}: {config_id}")
-    print("A project left without a configuration in use asks for `scoter pull-project-config` at its next run.")
+        log.required(f"  {review.clean(project_dir)}: {config_id}")
+    log.info("A project left without a configuration in use asks for `scoter pull-project-config` at its next run.")
     return 0
 
 

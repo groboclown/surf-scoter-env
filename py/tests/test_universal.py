@@ -1,14 +1,14 @@
 #SPDX:MIT
 """Test reading the universal configuration file, and the scripts' use of it."""
-import io
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from surf_scoter_lib import argutil, universal
+
+from .log_capture import capture_log
 
 
 class ReadUniversalTest(unittest.TestCase):
@@ -70,8 +70,7 @@ class GenParserTest(unittest.TestCase):
     def test_bad_file(self) -> None:
         """A file that isn't one: no configuration, and the reason on standard error."""
         self.path.write_text('{"a": "' + "x" * 64 + '"}', encoding="utf-8")
-        err = io.StringIO()
-        with mock.patch.object(universal, "MAX_UNIVERSAL_BYTES", 32), redirect_stderr(err):
+        with mock.patch.object(universal, "MAX_UNIVERSAL_BYTES", 32), capture_log() as (_, err):
             config, rest, _ = argutil.gen_parser(["main.py", str(self.path), "cmd"], "Test.")
         self.assertIsNone(config)
         self.assertEqual(list(rest), [])
@@ -79,8 +78,7 @@ class GenParserTest(unittest.TestCase):
         self.assertIn("larger than 32 bytes", err.getvalue())
 
     def test_not_from_scoter(self) -> None:
-        out = io.StringIO()
-        with redirect_stdout(out):
+        with capture_log() as (_, err):
             config, _, _ = argutil.gen_parser(["main.py"], "Test.")
         self.assertIsNone(config)
-        self.assertIn("Must be run from the scoter script", out.getvalue())
+        self.assertIn("Must be run from the scoter script", err.getvalue())

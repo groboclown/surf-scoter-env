@@ -22,6 +22,7 @@ from surf_scoter_lib import (
     fileutil,
     gateway_start,
     gen_parser,
+    log,
     persistent_store,
     run_config,
     ssh_hosts,
@@ -77,39 +78,38 @@ def run_kill(
     # Checked first: a name the fetch would refuse mustn't stop the environment.
     problem = vcs_clone.branch_name_problem(fetch_branch) if fetch_branch else None
     if problem:
-        print(f"Can't fetch {fetch_branch!a}: {problem}.  Nothing was stopped.", file=sys.stderr)
+        log.error(f"Can't fetch {fetch_branch!a}: {problem}.  Nothing was stopped.")
         return 1
     try:
         file = config.require_path("scoter", "running-envs")
         lock_file = config.require_path("scoter", "running-envs-lock")
         env = choose_environment(config, ActiveEnvironmentSet.read(file), host)
     except SurfScoterErr as err:
-        print(err, file=sys.stderr)
+        log.error(err=err)
         return 1
     if env is None:
         return 1
     # The configuration it ran with, so it's stopped as it was started.  A
     # reservation (the run stopped before it built anything) has none.
     recorded = UserConfig(env.suc) if env.suc else config
-    print(f"Stopping {env.host}...")
+    log.info(f"Stopping {env.host}...")
     if env.compose_file:
         if not Path(env.compose_file).is_file():
-            print("Its compose file is gone; there are no containers to stop.", file=sys.stderr)
+            log.warning("Its compose file is gone; there are no containers to stop.")
         else:
             res = recorded.run_command(
                 "docker", "compose-down", on_error=OnError.RETURN, capture=Capture.NONE,
                 template={"compose-file": env.compose_file},
             )
             if res.returncode != 0:
-                print(
+                log.error(
                     f"Couldn't stop its containers; it's still listed.  Stop them by hand "
                     f"(`{env.dev_env_name}`, `{env.firewall_router_name}`, `{env.network_gateway_name}`), "
                     "then run this again.",
-                    file=sys.stderr,
                 )
                 return 1
     else:
-        print("It was only reserved: its run stopped before it started any containers.")
+        log.detail("It was only reserved: its run stopped before it started any containers.")
     # The gateway's CA: its key signs certificates the dev container trusted.
     if env.resources_dir:
         gateway_start.remove_ca(Path(env.resources_dir))
@@ -117,25 +117,25 @@ def run_kill(
     if fetch_branch and not vcs_clone.fetch_changes(
         recorded, project_clone_dir=env.project_clone_dir, project_dir=env.project_dir, branch=fetch_branch,
     ):
-        print("Its project clone is kept, and it's still listed.", file=sys.stderr)
+        log.error("Its project clone is kept, and it's still listed.")
         return 1
     if Clean.PROJECT_CLONE in clean and env.project_clone_dir:
         problem = _unsafe_to_remove(Path(env.project_clone_dir), recorded, config, env)
         if problem:
-            print(f"Not removing the project clone {env.project_clone_dir}: {problem}.", file=sys.stderr)
+            log.error(f"Not removing the project clone {env.project_clone_dir}: {problem}.")
         else:
-            print(f"Removing the project clone {env.project_clone_dir}...")
+            log.detail(f"Removing the project clone {env.project_clone_dir}...")
             fileutil.rm(Path(env.project_clone_dir))
     elif env.project_clone_dir:
-        print(f"The project clone is kept: {env.project_clone_dir}")
+        log.detail(f"The project clone is kept: {env.project_clone_dir}")
     if Clean.PERSISTENT_STORE in clean:
         try:
             volume = persistent_store.volume_name(recorded)
         except SurfScoterErr as err:
-            print(f"Not removing the persistent store: {err}", file=sys.stderr)
+            log.error("Not removing the persistent store", err=err)
         else:
             if not persistent_store.remove(recorded, volume):
-                print(f"Couldn't remove the persistent store {volume}.", file=sys.stderr)
+                log.error(f"Couldn't remove the persistent store {volume}.")
 
     try:
         with ActiveEnvironmentSet.locked(file, lock_file) as envs:
@@ -149,22 +149,22 @@ def run_kill(
             if staged is not None and staged.parent == state_dir and staged.name.startswith(STAGED_PREFIX):
                 fileutil.rm(staged)
     except (OSError, SurfScoterErr) as err:
-        print(f"Couldn't forget {env.host}: {err}", file=sys.stderr)
+        log.error(f"Couldn't forget {env.host}", err=err)
         return 1
-    print(f"Stopped {env.host}.")
+    log.notice(f"Stopped {env.host}.")
     # Configurations removed or replaced while it ran them can go now (VER-40).
     verified_store = remove.open_store(config)
     if verified_store is not None:
         try:
             cleanup.remove_retired(verified_store, run_config.running_config_ids(config))
         except (OSError, SurfScoterErr) as err:
-            print(f"Couldn't remove the configurations it was the last to use: {err}", file=sys.stderr)
+            log.error("Couldn't remove the configurations it was the last to use", err=err)
     if ssh == SshEntries.RELEASE:
         try:
             if ssh_hosts.release(config, env.host):
-                print(f"Removed the ssh entries for {env.host}.")
+                log.detail(f"Removed the ssh entries for {env.host}.")
         except (OSError, SurfScoterErr) as err:
-            print(f"Couldn't remove the ssh entries for {env.host}: {err}", file=sys.stderr)
+            log.error(f"Couldn't remove the ssh entries for {env.host}", err=err)
     return 0
 
 
