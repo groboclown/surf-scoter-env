@@ -8,7 +8,7 @@ You'll need these things installed to get building:
 
 * A Python 3.12 or better interpreter.
 * Rust's `cargo` tool.
-* `make` 
+* `make`
 * Podman or Docker.
 
 To generate the SBOM and scan those, you'll need [`cdxgen`](https://github.com/cdxgen/cdxgen#installing) and [`osv-scanner`](https://google.github.io/osv-scanner/installation/):
@@ -112,9 +112,12 @@ New releases must pass these gates:
 
 * Update dependencies
     * Python [`dev-requirements.txt`](py/dev-requirements.txt)
-    * Rust cargo files, under [rust](rust/) and [network-gateway-envoy](containers/network-gateway-envoy/secrets/).
-    * The Rust [cross image](rust/host/Cross.toml).
-    * [seekrit-dev `SEEKRIT_COMMIT`](containers/network-gateway-seekrit/Dockerfile) + [patches](containers/network-gateway-seekrit/patches/)
+    * Rust cargo files
+      * [`rust/container`](rust/container)
+      * [`rust/host`](rust/host)
+      * [`containers/network-gateway-envoy/secrets`](containers/network-gateway-envoy/secrets/).
+      * [host cross image](rust/host/Cross.toml).
+    * [seekrit-dev `SEEKRIT_COMMIT`](containers/network-gateway-seekrit/Dockerfile) + [patches](containers/network-gateway-seekrit/patches/).
     * Container base images.
         * [dev-env](containers/dev-env/Dockerfile)
         * [firewall-router](containers/firewall-router/Dockerfile)

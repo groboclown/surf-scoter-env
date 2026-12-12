@@ -577,7 +577,7 @@ dev-env:
     # `scoter compose list` lists them; `scoter compose copy ROLE/NAME` copies
     # one into your own directory to change.
     # SECURITY: a variant names the programs the gateway runs, and the
-    # containers' defences: changing one is reported by `scoter user-setup`.
+    # containers' defenses: changing one is reported by `scoter user-setup`.
     role-variants:
         firewall: default
         gateway: squid
