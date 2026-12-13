@@ -4,7 +4,7 @@
 
 | Version  | Supported          |
 | -------- | ------------------ |
-| 1.0.0    | :white_check_mark: |
+| 0.10.0   | :white_check_mark: |
 | <1       | :x:                |
 
 At version 1, the project will work to provide a hardened environment.
