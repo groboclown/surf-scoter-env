@@ -137,13 +137,25 @@ fs-get-cmdlet:
             - container-file
             - host-path
 
+netlog-cmdlet:
+    values:
+        sub-command: netlog
+        description: Logs the network traffic.
+        help: |
+            Usage: netlog [OPTION ...]
+            Run `scoter netlog OPTION ...`
+
 netlog-bg-cmdlet:
     values:
         sub-command: netlog
         description: Logs the network traffic in the background.
+        mode: background
         help: |
-            Usage: netlog [OPTION ...]
-            Run `scoter netlog OPTION ...` in the background.
+            Usage: netlog-bg [OPTION ...]
+            Run `scoter netlog -f OPTION ...` in the background.
+    runs:
+        args:
+            - "--follow"
 
 # Moving commits between your repository and the dev environment's clone,
 # named from your computer's side: `push` gives the dev environment your
