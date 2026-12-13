@@ -69,6 +69,9 @@ INJECT_REFUSED = 1
 INJECT_UNREACHABLE = 2
 EXIT_FAILED = 1
 EXIT_ERROR = 2
+# How much of the gateway's own log to show when it didn't take its secrets.
+LOG_TAIL_LINES = 40
+LOG_SECONDS = 30.0
 
 TOKEN_KEY = "seekrit-token"  # nosec: B105  # The store's key name, not a token.
 SECRETS_KEY = "secrets"
@@ -311,6 +314,35 @@ def _show(res: "subprocess.CompletedProcess[bytes]") -> None:
             say(text)
 
 
+def show_gateway_log(config: UserConfig, container: str) -> None:
+    """The end of the gateway's own log (`docker: runs: image-logs`), when it
+    didn't take its secrets: why is often only there (such as Envoy's secrets
+    filter failing to start), and it's gone once the run stops the cluster.
+    The gateway never logs a value."""
+    if not config.has_run("docker", "image-logs"):
+        return
+    try:
+        res = config.run_command(
+            "docker", "image-logs",
+            template={"name": container},
+            capture=Capture.BOTH,
+            on_error=OnError.RETURN,
+            echo=Echo.QUIET,
+            timeout=LOG_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired, SurfScoterErr) as err:
+        log.debug("Couldn't read the network gateway's log", err=err)
+        return
+    lines = [
+        line
+        for stream in (res.stdout, res.stderr)
+        for line in (stream or b"").decode("utf-8", "replace").splitlines()
+        if line.strip()
+    ][-LOG_TAIL_LINES:]
+    if lines:
+        log.error(f"The end of the network gateway's log ({container}):\n" + "\n".join(lines))
+
+
 def inject(config: UserConfig, container: str, data: bytes, injector: Injector) -> bool:
     """Send `data` to the gateway's inject command once it runs and takes commands;
     whether it took it."""
@@ -388,6 +420,7 @@ def run(argv: Sequence[str], injector: Injector) -> int:
     # Show secret names, not values.  As remarked above, these are safe values.
     log.detail(f"Giving the network gateway {len(names)} secret(s): {', '.join(names) or 'none'}")
     if not inject(config, argv[2], data, injector):
+        show_gateway_log(config, argv[2])
         log.error("The network gateway didn't take its secrets.")
         return EXIT_FAILED
     return 0
