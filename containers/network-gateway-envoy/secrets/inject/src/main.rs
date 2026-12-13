@@ -108,6 +108,16 @@ fn main() -> ExitCode {
             println!("{text}");
             ExitCode::from(TAKEN)
         }
+        // The filter always answers with text; an empty 503 is Envoy's own,
+        // failing closed: the filter's Wasm VM didn't start, or crashed.  It
+        // doesn't recover, so it's a refusal, not a "try again".
+        Ok((503, text)) if text.is_empty() => {
+            eprintln!(
+                "envoy-inject: the gateway's secrets filter isn't running (Envoy answered 503 \
+                 itself: its Wasm module failed to start or crashed); see the gateway's log"
+            );
+            ExitCode::from(REFUSED)
+        }
         Ok((status, text)) => {
             eprintln!("envoy-inject: the gateway refused the secrets ({status}): {text}");
             ExitCode::from(REFUSED)

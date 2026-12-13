@@ -14,6 +14,8 @@ from unittest import mock
 
 from surf_scoter_lib import UserConfig, fileutil, gateway_secrets, gateway_start
 
+from .log_capture import capture_log
+
 POSIX = not fileutil.is_windows()
 
 # A stand-in for `docker exec -i CONTAINER ...`: it records its arguments and
@@ -91,6 +93,8 @@ class _Base(unittest.TestCase):
         inspect.write_text(FAKE_INSPECT, encoding="utf-8")
         self.inspect = [sys.executable, str(inspect), str(self.states)]
         self.start_seconds: object = 300
+        # `docker: runs: image-logs`, when set.
+        self.image_logs: list[str] | None = None
 
     def set_states(self, *states: dict[str, object] | None) -> None:
         self.states.write_text(json.dumps(list(states)), encoding="utf-8")
@@ -104,7 +108,10 @@ class _Base(unittest.TestCase):
                     "secret-store": str(self.store),
                     "project-state-dir": str(self.dir / "state"),
                 }},
-                "docker": {"runs": {"exec-stdin": self.exec_stdin, "inspect-container": self.inspect}},
+                "docker": {"runs": {
+                    "exec-stdin": self.exec_stdin, "inspect-container": self.inspect,
+                    **({"image-logs": self.image_logs} if self.image_logs else {}),
+                }},
                 "dev-env": {"values": {"network-gateway-start-seconds": self.start_seconds}},
             },
         })
@@ -264,6 +271,34 @@ class ScriptTest(_Base):
         self.codes.write_text("[1]", encoding="utf-8")
         self.assertEqual(self.run_main(), 1)
         self.assertEqual(len(self.sent()), 1)
+
+    def test_failure_shows_the_gateways_log(self) -> None:
+        """Not taken: the end of the gateway's own log is shown, before the run stops it."""
+        self.codes.write_text("[1]", encoding="utf-8")
+        self.image_logs = [
+            sys.executable, "-c",
+            (
+                "import sys; print('\\n'.join(f'out {i}' for i in range(50)));"
+                "print('wasm: plugin failed', file=sys.stderr); print(sys.argv[1])"
+            ),
+            "{x:name}",
+        ]
+        with capture_log() as (_, err):
+            self.assertEqual(self.run_main(), 1)
+        text = err.getvalue()
+        self.assertIn("The end of the network gateway's log (proj-ng)", text)
+        self.assertIn("wasm: plugin failed", text)
+        self.assertIn("proj-ng", text)
+        self.assertNotIn("out 0\n", text)
+        self.assertLess(text.count("out "), gateway_secrets.LOG_TAIL_LINES)
+
+    def test_failure_without_image_logs(self) -> None:
+        """Not taken, and the setup can't read a container's log: just the failure."""
+        self.codes.write_text("[1]", encoding="utf-8")
+        with capture_log() as (_, err):
+            self.assertEqual(self.run_main(), 1)
+        self.assertNotIn("network gateway's log", err.getvalue())
+        self.assertIn("didn't take its secrets", err.getvalue())
 
     def test_already_delivered(self) -> None:
         """Long started, and no socket: it already has its secrets, so it stops at once."""

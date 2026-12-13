@@ -12,10 +12,16 @@ FROM public.ecr.aws/docker/library/rust:1.100.0-alpine3.24 AS build
 RUN apk add --no-cache musl-dev \
  && rustup target add wasm32-unknown-unknown
 
+#
+# Envoy starts the filter's VM by calling its `_initialize` export (glue.rs).
+# Without it, Envoy still starts and validates, but the filter is the SDK's
+# no-op one and every request fails closed (an empty 503): so check the
+# export is there.
 WORKDIR /build
 COPY secrets /build
 RUN cargo test --locked --release \
  && cargo build --locked --release -p secrets-filter --target wasm32-unknown-unknown \
+ && grep -q _initialize target/wasm32-unknown-unknown/release/secrets_filter.wasm \
  && cargo build --locked --release -p envoy-inject
 
 # ---- runtime stage -------------------------------------------------------------

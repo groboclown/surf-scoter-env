@@ -13,10 +13,18 @@ const KEY: &str = "surf-scoter-secrets";
 /// Where the names filled go, for the access log: `%FILTER_STATE(wasm.injected:PLAIN)%`.
 const INJECTED: &str = "injected";
 
-proxy_wasm::main! {{
+/// Envoy (proxy-wasm-cpp-host) calls `_initialize` when it starts the VM.
+///
+/// Not `proxy_wasm::main!`: since proxy-wasm 0.2.6, on `wasm32-unknown-unknown`
+/// it exports `main(argc, argv)` instead, which Envoy never calls.  That
+/// leaves the SDK's no-op root context: Envoy starts (and validates) fine, but
+/// the first request traps the VM, and every request fails closed with an
+/// empty 503.  The Dockerfile checks the module exports `_initialize`.
+#[no_mangle]
+pub extern "C" fn _initialize() {
     proxy_wasm::set_log_level(LogLevel::Warn);
     proxy_wasm::set_root_context(|_| -> Box<dyn RootContext> { Box::new(Root::default()) });
-}}
+}
 
 /// This VM's copy of the secrets, once they've arrived; shared by its
 /// requests.  They never change after the delivery, so it's never refreshed.
