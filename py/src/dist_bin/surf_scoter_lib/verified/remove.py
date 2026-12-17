@@ -11,7 +11,9 @@ for the current project, by its name, or all of them.
 * One a running environment uses is marked, and goes once it stops
   (VER-40).
 * The one an unlocked copy was unlocked from is refused: `scoter lock` or
-  `scoter lock --revert` first.
+  `scoter lock --revert` first; or, with `discard_unlocked` (`--force`),
+  the unlocked copy is thrown away, which a project whose directory is gone
+  needs, as `scoter lock` can't run for it.
 * An environment left with no configurations, and nothing unlocked, is
   forgotten: its link goes, and it leaves the store's index.
 
@@ -21,7 +23,7 @@ import datetime
 import enum
 import os
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..err import VerifiedStoreErr
 from ..user_config import UserConfig
@@ -35,6 +37,20 @@ class Pick(enum.Enum):
     NAMED = "named"
     # All of them (`--all`), and the environment with them.
     ALL = "all"
+
+
+@dataclass(frozen=True)
+class Removed:
+    """What `remove` did."""
+
+    # The ids removed, or marked to go once their run stops.
+    ids: list[str] = field(default_factory=list)
+    # Whether the environment's unlocked copy was thrown away: its directory
+    # (`unlocked.root`) is for the caller to remove, after the store's lock.
+    unlocked_discarded: bool = False
+
+    def __len__(self) -> int:
+        return len(self.ids)
 
 
 @dataclass(frozen=True)
@@ -120,29 +136,37 @@ def find_ids(verified_store: store.VerifiedStore, ids: Iterable[str]) -> dict[En
     return found
 
 
-def remove(env: Environment, ids: Iterable[str], running: Collection[str], *, everything: bool = False) -> list[str]:
-    """Remove the configurations `ids` (with `everything`, all the project's); the ids removed or marked.
+def remove(
+    env: Environment, ids: Iterable[str], running: Collection[str], *,
+    everything: bool = False, discard_unlocked: bool = False,
+) -> Removed:
+    """Remove the configurations `ids` (with `everything`, all the project's); what was removed or marked.
 
     Under the store's lock.  The one in use leaves the project with none in
     use; one a running environment uses is marked rather than removed; the
-    one an unlocked copy came from is refused.  An environment left with
-    nothing is forgotten.
+    one an unlocked copy came from is refused, unless `discard_unlocked`,
+    which forgets the unlocked copy instead (the caller removes its
+    directory).  An environment left with nothing is forgotten.
     """
     wanted = set(ids)
+    discarded = False
     with env.store.locked():
         link = env.link()
         if everything:
             wanted |= {c.id for c in env.configs()}
         if not wanted:
-            return []
+            return Removed()
         if link is None:
             # Configurations without a link: only a crash leaves them.
             link = configs.Link(env.env_id, env.project_dir)
         if link.unlocked is not None and (everything or link.unlocked.from_id in wanted):
-            raise VerifiedStoreErr(
-                f"{env.project_dir}: its configuration is unlocked; `scoter lock` or "
-                "`scoter lock --revert` first"
-            )
+            if not discard_unlocked:
+                raise VerifiedStoreErr(
+                    f"{env.project_dir}: its configuration is unlocked; `scoter lock` or "
+                    "`scoter lock --revert` first, or give `--force` to throw its edits away"
+                )
+            link.unlocked = None
+            discarded = True
         if link.in_use in wanted:
             link.in_use = None
         done: list[str] = []
@@ -156,4 +180,4 @@ def remove(env: Environment, ids: Iterable[str], running: Collection[str], *, ev
         else:
             configs.save_link(env.store, link)
         configs.remove_unused_blobs(env.store)
-    return done
+    return Removed(done, discarded)

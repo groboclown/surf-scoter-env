@@ -20,21 +20,26 @@ There are two cleanup commands, and they don't overlap:
 ```shell
 scoter cleanup                          # List what's left behind, and ask.
 scoter cleanup --dry-run                # Only list it.
-scoter cleanup --force                  # Remove it without asking (for py/src/dist_bin).
+scoter cleanup --force                  # Remove it without asking (for py/src/dist_bin),
+                                        # unlocked copies of deleted projects too.
 scoter cleanup --project-state --persistent-stores --images
                                         # Project state, persistent stores and images too.
+scoter cleanup --all                    # The same as the line above.
 ```
 
 Without a terminal to ask at, and without `--force`, it only lists.  What it removes:
 
 * **Environments whose run is gone**: a record of a running environment whose `scoter run` process isn't running any more (it crashed, or the computer restarted).  It stops their containers and forgets them, as `scoter kill` does, and keeps their project clones and persistent stores.  On Windows it can't tell whether a run's process is still there, so it leaves them to `scoter kill`.
 * **A run's files no environment uses**: a `state/environments/HOST` directory with no record, a run's staged configuration (`state/staged-*`) no running environment uses, a pull's working directory more than a day old (left by `--keep-working-dir`, or a crash), and the temporary directories a run that stopped part way left in `state`.
-* **The configurations of projects whose directory is gone**, as `scoter list` marks them: a project you deleted, or moved (a configuration is for the directory it was made in).  A project on a drive that isn't mounted looks gone too: check the list before you say yes.
+* **The configurations of projects whose directory is gone**, as `scoter list --gone` lists them: a project you deleted, or moved (a configuration is for the directory it was made in).  A project on a drive that isn't mounted looks gone too: check the list before you say yes.  A project with an unlocked copy (from `scoter unlock`) is listed as kept, because its configurations can't go without the copy, and `scoter lock` can't run without the project's directory; with `--force`, the unlocked copy is thrown away, its edits with it, and its configurations go.
 * **Configurations waiting for a run to stop**: one you removed, or replaced, while an environment was running it is kept until the environment stops; then it goes.
 * **The verified store's leftovers**: copies of files no configuration uses, directories no project names, what older versions of Surf Scoter kept for acceptances, and temporary files, from a command that stopped part way.
 * With **`--project-state`**, the project state directories (each project's clone, setup and resources directories) no running environment uses, in the default place (`state/projects`).  Anything in a clone that you haven't fetched back into your project is lost, so it only removes them when you ask.
 * With **`--persistent-stores`**, the dev containers' persistent store volumes (named starting `scoter-`) that no running environment uses.  The next run starts that project's container with an empty one.
 * With **`--images`**, the images Surf Scoter built (`local-surf-scoter/...`) that no running environment uses, and then the layers no image uses any more (`image prune`).  The next run builds what it needs again.
+* **`--all`** is `--project-state --persistent-stores --images` together.
+
+The project state directories and persistent stores are listed with the project each is for, where that's known, and with "(the directory is gone)" when that project's directory is gone.  Each run names its project in its state directory (`project.json`), and your configurations name theirs, so a project that has never run since that marker was added, and that you have no configurations of, is listed without one.  The labels only describe: what's removed is the same either way.
 
 * **SSH entries** for environments that aren't running, as `ssh: values: config-cleanup` says (see [SSH Entries](#ssh-entries)): with `auto`, with the rest; with `ask`, it asks about them on their own, even with `--force`; with `no`, it only says how many there are.
 
@@ -48,11 +53,11 @@ The locations below are the defaults; your [setup file](system-config-file.md) c
 |---|---|---|
 | A running environment's record | `~/.config/surf-scoter.d/state/running-env.json` | The run ends, `scoter kill`, or `scoter cleanup` once its run is gone |
 | A running environment's configuration | `~/.config/surf-scoter.d/state/environments/HOST/` | The run ends, `scoter kill`, or `scoter cleanup` |
-| The project's state: its clone (`project-clone`), setup and resources directories | `~/.config/surf-scoter.d/state/projects/PROJECT-ID/` | `scoter run --clean-project-clone`, `scoter kill --clean-project-clone`, or `scoter cleanup --project-state` |
+| The project's state: its clone (`project-clone`), setup and resources directories, and a `project.json` naming the project | `~/.config/surf-scoter.d/state/projects/PROJECT-ID/` | `scoter run --clean-project-clone`, `scoter kill --clean-project-clone`, or `scoter cleanup --project-state` |
 | The network gateway's certificate authority for the run (its key signs certificates the dev container trusts) | The project's resources directory, `ca/` | The run ends, `scoter kill`, or `scoter cleanup` |
 | The dev container's persistent store | A volume in your container tool, `scoter-PROJECT-ID-store` | `scoter run --clean-persistent-store`, `scoter kill --clean-persistent-store`, or `scoter cleanup --persistent-stores` |
 | Your configurations, with a copy of their files | `~/.config/surf-scoter.d/verified/` | `scoter remove`, or `scoter cleanup` once the project's directory is gone |
-| An unlocked configuration, for you to edit | `~/.config/surf-scoter.d/unlocked/ENV-ID/` | `scoter lock`, or `scoter lock --revert` |
+| An unlocked configuration, for you to edit | `~/.config/surf-scoter.d/unlocked/ENV-ID/` | `scoter lock`, `scoter lock --revert`, or `scoter remove --force` (and, once the project's directory is gone, `scoter cleanup --force`) |
 | A run's staged copy of the configuration it runs | `~/.config/surf-scoter.d/state/staged-*/` | The run ends, `scoter kill`, or `scoter cleanup` |
 | A pull's working directory | `~/.config/surf-scoter.d/state/pull/` | The pull ends (unless `--keep-working-dir`), or `scoter cleanup` after a day |
 | The container images | Your container tool's image store, tagged `local-surf-scoter/...` (and the dev container's parents' tags) | You remove them, or `scoter cleanup --images` |
@@ -114,9 +119,12 @@ scoter remove ID                  # One configuration, from anywhere.
 scoter remove default.previous    # In the project: one by name.
 scoter remove --all               # In the project: all of them, and forget the project.
 scoter remove $( scoter list -q ) # Everything, for every project.
+scoter list --gone                # The projects whose directory is gone.
+scoter remove --force $( scoter list -q --gone )
+                                  # Everything of the projects whose directory is gone.
 ```
 
-Only your copies go: the project's own files are never touched.  Removing the configuration in use means the project's next run asks for `scoter pull-project-config`.  One a running environment uses goes once it stops.  The one your unlocked copy came from can't be removed until you `scoter lock` or `scoter lock --revert`.  A project whose directory is gone can only be removed by id; `scoter cleanup` removes every such project's configurations.
+Only your copies go: the project's own files are never touched.  Removing the configuration in use means the project's next run asks for `scoter pull-project-config`.  One a running environment uses goes once it stops.  The one your unlocked copy came from can't be removed until you `scoter lock` or `scoter lock --revert`, or give `--force`, which throws the unlocked copy away, with your edits in it.  A project whose directory is gone can only be removed by id, and needs `--force` if it has an unlocked copy, as `scoter lock` can't run without the project's directory; `scoter cleanup` removes every such project's configurations (with `--force`, those with an unlocked copy too).
 
 ## Container Images
 
@@ -145,7 +153,7 @@ Each `scoter run` writes its environment's own `Host` entry to `~/.ssh/config`, 
 
 `scoter user-cleanup` is meant to undo `scoter user-setup`, but it isn't implemented yet.  Until it is, uninstall by hand:
 
-1. Stop every environment (`scoter kill`), then run `scoter cleanup --project-state --persistent-stores --images`, so nothing is left in your container tool.
+1. Stop every environment (`scoter kill`), then run `scoter cleanup --all`, so nothing is left in your container tool.
 2. Delete `~/.config/surf-scoter.d`: your setup, your configurations of each project, and the state directory.
 3. Delete the ssh key pair `scoter user-setup` made, `~/.ssh/scoter-dev-container` and `~/.ssh/scoter-dev-container.pub` (`ssh: paths: key-file` in your setup, if you moved it).  `scoter user-setup` only creates `~/.ssh/config` and `~/.ssh/known_hosts` when they're missing, so leave them, but for any `Host` entries with a `# Surf Scoter environment` line (see [SSH Entries](#ssh-entries)).
 4. Delete the distribution.

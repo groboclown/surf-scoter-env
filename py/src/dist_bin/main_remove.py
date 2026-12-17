@@ -9,7 +9,13 @@ them.  Only your copies go: the project's own files are never touched.  Removing
 asks for `scoter pull-project-config`.  One a running environment uses goes once it stops.
 Without any, lists the current project's configurations.
 
-`scoter remove $(scoter list -q)` removes every configuration.
+The one your unlocked copy came from is refused, unless `--force` throws
+the unlocked copy, and its edits, away: a project whose directory is gone
+needs it, as `scoter lock` can't run for it.
+
+`scoter remove $(scoter list -q)` removes every configuration;
+`scoter remove --force $(scoter list -q --gone)`, those of every project
+whose directory is gone.
 """
 import sys
 from collections.abc import Sequence
@@ -23,18 +29,24 @@ from surf_scoter_lib import (
     run_config,
 )
 from surf_scoter_lib.err import SurfScoterErr
+from surf_scoter_lib.pull import unlocked
 from surf_scoter_lib.verified import remove
 
 NO_PROJECT = (
     "There's no project here.  Run this in a project, or give the ids of the configurations "
-    "to remove, as `scoter list` shows them."
+    "to remove, which you can find by running `scoter list`."
 )
 
 
 def run_remove(
     config: UserConfig, names: Sequence[str], *, pick: remove.Pick = remove.Pick.NAMED,
+    discard_unlocked: bool = False,
 ) -> int:
-    """Remove the configurations `names` choose (or, with `Pick.ALL`, all the project's); without any, list them."""
+    """Remove the configurations `names` choose (or, with `Pick.ALL`, all the project's); without any, list them.
+
+    With `discard_unlocked` (`--force`), an unlocked copy in the way is
+    thrown away, rather than refused.
+    """
     everything = pick == remove.Pick.ALL
     try:
         verified_store = remove.open_store(config)
@@ -76,20 +88,36 @@ def run_remove(
         chosen[env] = [*chosen[env], *(c.id for c in selected if c.id not in chosen[env])]
 
     removed: list[tuple[str, str]] = []
+    discarded: list[remove.Environment] = []
+    stopped = False
     try:
         for found_env, ids in chosen.items():
-            done = remove.remove(found_env, ids, running, everything=everything and found_env == env)
-            removed.extend((found_env.project_dir, i) for i in done)
+            done = remove.remove(
+                found_env, ids, running, everything=everything and found_env == env,
+                discard_unlocked=discard_unlocked,
+            )
+            removed.extend((found_env.project_dir, i) for i in done.ids)
+            if done.unlocked_discarded:
+                discarded.append(found_env)
     except (OSError, SurfScoterErr) as err:
         log.error("Couldn't remove them", err=err, describe=review.clean_err)
         if removed:
             log.error(f"Removed {len(removed)} before that.")
+        stopped = True
+    # After the store's lock, as no link names these copies now.
+    left = False
+    for found_env in discarded:
+        if unlocked.discard(config, found_env.env_id, found_env.project_dir):
+            log.info(f"Threw away the unlocked copy of {review.clean(found_env.project_dir)}.")
+        else:
+            left = True
+    if stopped:
         return 1
     log.info(f"Removed {len(removed)}:")
     for project_dir, config_id in removed:
         log.required(f"  {review.clean(project_dir)}: {config_id}")
     log.info("A project left without a configuration in use asks for `scoter pull-project-config` at its next run.")
-    return 0
+    return 1 if left else 0
 
 
 def main(argv: Sequence[str]) -> int:
@@ -98,7 +126,8 @@ def main(argv: Sequence[str]) -> int:
         "Remove your locked configurations: by id (as `scoter list` shows it), for "
         "any project; or, for this project, by name, or all of them.  Only your copies go: the "
         "project's own files are never touched.  Without any, lists this "
-        "project's configurations.  `scoter remove $(scoter list -q)` removes them all."
+        "project's configurations.  `scoter remove $(scoter list -q)` removes them all; "
+        "`scoter remove --force $(scoter list -q --gone)`, those of projects whose directory is gone."
     ))
     if not config:
         return BAD_EXECUTION_ARGS_CODE
@@ -110,10 +139,20 @@ def main(argv: Sequence[str]) -> int:
         "--all", action="store_true", dest="everything",
         help="Remove all of this project's configurations, and forget the project.",
     )
+    parser.add_argument(
+        "--force", action="store_true",
+        help=(
+            "Also throw away an unlocked copy that stands in the way; its edits are lost.  "
+            "A project whose directory is gone needs this, as `scoter lock` can't run for it."
+        ),
+    )
     args = parser.parse_args(argv)
     if args.everything and args.names:
         parser.error("give names and ids, or --all, not both")
-    return run_remove(config, args.names, pick=remove.Pick.ALL if args.everything else remove.Pick.NAMED)
+    return run_remove(
+        config, args.names, pick=remove.Pick.ALL if args.everything else remove.Pick.NAMED,
+        discard_unlocked=args.force,
+    )
 
 
 if __name__ == "__main__":

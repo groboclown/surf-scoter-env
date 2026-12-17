@@ -2,6 +2,7 @@
 """Test the main_cleanup script, and the cleanup library it uses."""
 import datetime
 import io
+import json
 import os
 import shutil
 import subprocess  # nosec: B404  # A process to outlive, for a stale record.
@@ -179,6 +180,109 @@ class CleanupTest(StoreTest):
         verified_store = store.VerifiedStore.open(self.verified)
         self.assertEqual(verified_store.index(), {str(self.project): store.environment_id(self.project)})
         self.assertEqual(self.remaining(), [kept.id])
+
+    def test_gone_unlocked(self) -> None:
+        """A gone project with an unlocked copy is kept, not an error; `Confirm.FORCE` throws the copy away."""
+        other = self.new_project("other")
+        theirs = self.configure("b: 1\n", project=other)
+        copy = self.unlock(theirs, project=other)
+        shutil.rmtree(other)
+        code, out = self.run_cleanup(ask=lambda _: "y")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Nothing to clean up.", out)
+        self.assertIn("kept for their unlocked copy (give --force to throw its edits away):", out)
+        self.assertIn(f"{other}  (1 configuration)", out)
+        self.assertEqual(self.remaining(other), [theirs.id])
+        self.assertTrue(copy.exists())
+        code, out = self.run_cleanup(confirm=main_cleanup.Confirm.DRY_RUN)
+        self.assertIn("kept for their unlocked copy", out)
+        code, out = self.run_cleanup(confirm=main_cleanup.Confirm.FORCE)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"{other}  (1 configuration)  (and its unlocked copy; its edits are lost)", out)
+        self.assertIn(f"Removed 1 configuration of {other}.", out)
+        self.assertIn(f"Threw away the unlocked copy of {other}.", out)
+        self.assertFalse(copy.exists())
+        self.assertEqual(store.VerifiedStore.open(self.verified).index(), {})
+
+    def test_owners(self) -> None:
+        """Project state and persistent stores say whose they are, from markers and the index, and if it's gone."""
+        root = self.state / "projects"
+        self.configure("a: 1\n")
+        mine = store.environment_id(self.project)
+        other = self.new_project("other")
+        gone_id = store.environment_id(other)
+        shutil.rmtree(other)
+        for name in (mine, gone_id, "bad-marker", "copied", "unknown"):
+            (root / name / "project-clone").mkdir(parents=True)
+        cleanup.write_project_marker(root / gone_id, str(other), gone_id)
+        (root / "bad-marker" / cleanup.PROJECT_MARKER).write_text("{not json", encoding="utf-8")
+        cleanup.write_project_marker(root / "copied", str(other), gone_id)
+        marker = json.loads((root / gone_id / cleanup.PROJECT_MARKER).read_text(encoding="utf-8"))
+        self.assertEqual(marker["project-dir"], str(other))
+        (self.tmp / "volumes").write_text(
+            "\n".join([*self.volumes, f"scoter-{gone_id}-store"]) + "\n", encoding="utf-8",
+        )
+        code, out = self.run_cleanup(
+            confirm=main_cleanup.Confirm.DRY_RUN,
+            extras=main_cleanup.Extras.PROJECT_STATE | main_cleanup.Extras.PERSISTENT_STORES,
+        )
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+
+        def line(start: str) -> str:
+            found = [each for each in lines if each.startswith("  " + start)]
+            self.assertEqual(len(found), 1, (start, out))
+            return found[0]
+        self.assertTrue(line(str(root / gone_id)).endswith(f"for {other}  (the directory is gone)"))
+        self.assertTrue(line(str(root / mine)).endswith(f"for {self.project}"))
+        for name in ("bad-marker", "copied", "unknown"):
+            self.assertTrue(line(str(root / name)).endswith(" bytes)"), name)
+        self.assertEqual(line(f"scoter-{gone_id}-store"), f"  scoter-{gone_id}-store  for {other}  (the directory is gone)")
+        self.assertEqual(line(f"scoter-{mine}-store"), f"  scoter-{mine}-store  for {self.project}")
+        self.assertEqual(line("scoter-unused-store"), "  scoter-unused-store")
+
+    def test_marker_limits(self) -> None:
+        """A marker that's too big, a symlink, or of another schema, names nothing."""
+        root = self.state / "projects" / "proj-0123456789ab"
+        root.mkdir(parents=True)
+        marker = root / cleanup.PROJECT_MARKER
+        self.assertIsNone(cleanup.read_project_marker(root))
+        cleanup.write_project_marker(root, "/somewhere", root.name)
+        self.assertEqual(cleanup.read_project_marker(root), "/somewhere")
+        marker.write_text(json.dumps({"schema": "other", "project-dir": "/x", "project-id": root.name}), encoding="utf-8")
+        self.assertIsNone(cleanup.read_project_marker(root))
+        marker.write_text(" " * (cleanup.MAX_PROJECT_MARKER_BYTES + 1), encoding="utf-8")
+        self.assertIsNone(cleanup.read_project_marker(root))
+        elsewhere = self.tmp / "elsewhere.json"
+        cleanup.write_project_marker(self.tmp, "/x", root.name)
+        os.rename(self.tmp / cleanup.PROJECT_MARKER, elsewhere)
+        marker.unlink()
+        marker.symlink_to(elsewhere)
+        self.assertIsNone(cleanup.read_project_marker(root))
+        self.assertIsNone(cleanup.persistent_store_project_id("scoter-", "scoter-store"))
+        self.assertIsNone(cleanup.persistent_store_project_id("scoter-", "scoter-x-cache"))
+        self.assertEqual(cleanup.persistent_store_project_id("scoter-", "scoter-a-1-store"), "a-1")
+
+    def test_main_flags(self) -> None:
+        """`--all` is every extra; `--force` removes without asking, unlocked copies too."""
+        parsed: dict[str, object] = {}
+
+        def run_cleanup(config: UserConfig, **kwargs: object) -> int:
+            parsed.update(kwargs)
+            return 0
+        original = main_cleanup.run_cleanup
+        main_cleanup.run_cleanup = run_cleanup  # type: ignore[assignment]
+        self.addCleanup(setattr, main_cleanup, "run_cleanup", original)
+        universal = self.tmp / "suc.json"
+        universal.write_text(json.dumps(self.config().raw()), encoding="utf-8")
+        main_cleanup.main(["main_cleanup.py", str(universal), "cleanup", "--all", "--force"])
+        self.assertEqual(parsed, {"extras": main_cleanup.Extras.ALL, "confirm": main_cleanup.Confirm.FORCE})
+        main_cleanup.main(["main_cleanup.py", str(universal), "cleanup", "--images", "--dry-run"])
+        self.assertEqual(parsed, {"extras": main_cleanup.Extras.IMAGES, "confirm": main_cleanup.Confirm.DRY_RUN})
+        self.assertEqual(
+            main_cleanup.Extras.ALL,
+            main_cleanup.Extras.PROJECT_STATE | main_cleanup.Extras.PERSISTENT_STORES | main_cleanup.Extras.IMAGES,
+        )
 
     def test_store_leftovers(self) -> None:
         """What nothing names goes: directories, what acceptances left, blobs, temporary files; the rest stays."""
