@@ -19,7 +19,7 @@ The weak points of [file access](files.md): how code in the development containe
 | `container: mounts: project-clone` | The project, as pulled into your configuration | `parse_container` in [`project.rs`](../../rust/host/config/src/config/project.rs); `project_mount_problems` in [`config.rs`](../../rust/host/config/src/config.rs) |
 | Object files hard-linked between the project and the clone | Code in the container | `git-vcs: runs: local-clone` in [`setup.yaml`](../../dist-files/setup.yaml) |
 | Setup directory files | `scoter`, and any local account that can write them | `run_env_runner` in [`main_run.py`](../../py/src/dist_bin/main_run.py); `touch` in [`fileutil.py`](../../py/src/dist_bin/surf_scoter_lib/fileutil.py) |
-| Changes brought back to the project | Code in the container, through the developer | The developer's review |
+| Changes brought back to the project | Code in the container, through the developer | The developer's review; for the file VCS, [`vcs_file.py`](../../py/src/dist_bin/vcs_file.py) and the `writer` in [`file_vcs/`](../../py/src/dist_bin/surf_scoter_lib/file_vcs/) |
 
 
 ## Summary
@@ -28,7 +28,7 @@ The weak points of [file access](files.md): how code in the development containe
 | --- | --- | --- | --- |
 | [FILE-1](#file-1-scoter-run-runs-git-inside-the-project-clone) | `scoter run` runs Git inside the project clone | Critical | Closed |
 | [FILE-2](#file-2-object-files-shared-with-the-project-repository) | Object files shared with the project repository | High | Mitigated |
-| [FILE-3](#file-3-the-file-vcs-merge) | The `file` VCS merge | High | Open |
+| [FILE-3](#file-3-the-file-vcs-merge) | The `file` VCS merge | High | Mitigated |
 | [FILE-4](#file-4-host-tools-acting-on-the-project-clone) | Host tools acting on the project clone | High | By design |
 | [FILE-5](#file-5-changes-brought-back-to-the-project) | Changes brought back to the project | High | By design |
 | [FILE-6](#file-6-the-project-clone-and-setup-separation) | The project clone and setup separation | High | Mitigated |
@@ -75,16 +75,30 @@ Both clones now use `--no-local`, which makes Git copy the objects through its n
 
 ### FILE-3: The `file` VCS merge
 
-**Severity:** High, for projects that use it.  **Status:** Open.
-**Where:** `file-vcs: runs` in [`setup.yaml`](../../dist-files/setup.yaml).
+**Severity:** High, for projects that use it.  **Status:** Mitigated; the developer's review of what a merge brings is the remaining control, as for FILE-5.
+**Where:** [`vcs_file.py`](../../py/src/dist_bin/vcs_file.py), the handler `file-vcs: runs` in [`setup.yaml`](../../dist-files/setup.yaml) run; the library it uses, [`file_vcs/`](../../py/src/dist_bin/surf_scoter_lib/file_vcs/) (`fsdir`, `walk`, `ignore`, `ops`, `merge`, `writer`); [`main_merge.py`](../../py/src/dist_bin/main_merge.py), which runs the merge's stages.
 
-`merge-changes` copies the whole project clone over the project with `cp -R`, with no review step and no protection against symlinks.  A symlink planted in one session, followed by a directory of the same name in the next, can make the copy write outside the project.  `show-fetch-changes` uses `diff -R`, which follows symlinks to host files.  `local-clone` copies untracked and ignored files, including secrets, into the clone.
+The `file` VCS used to be three commands.  `local-clone` copied the whole project with `cp -R`, untracked and ignored files and secrets included.  `show-fetch-changes` ran `diff -R`, which follows symlinks to host files.  `merge-changes` copied the whole clone over the project with `cp -R`, with no review step, following symlinks: a symlink planted in one session, followed by a directory of the same name in the next, could make the copy write outside the project.
 
-The container's own files, in its persistent store, are a container volume, not part of the clone, so `merge-changes` doesn't copy them.  No `scoter` command calls `merge-changes`, so this needs the developer to run it.  `scoter fetch --show BRANCH` runs `show-fetch-changes`, which for Git shows a fetched branch's commits as text (`git log -p`), in your repository.
+**What replaced it.**  The file VCS now keeps to the same rules as Git's ([files.md](files.md#adding-a-vcs-implementation)):
 
-**Red team:** the two-step symlink-then-directory sequence against `merge-changes`; a symlink to a host secret, shown through `show-fetch-changes`.
+* **The clone gets only what you share.**  `local-clone` copies each file anew (nothing is linked), leaving out a guarded denylist (`file-vcs: value-lists: clone-exclude`: VCS directories, `.env` files, keys and credential directories), what the project's `.scoterignore` names, the tools' own state, and symlinks that lead out of the project.
+* **The clone is read as data.**  `scoter fetch` copies the clone's files into a private state directory (`project-state: paths: vcs-state-dir`), never mounted, as a labelled snapshot.  It walks the clone through directory file descriptors, never following a symlink: a directory the container swaps for a symlink while it's read is refused, not followed.  Symlinks are kept as their target's text; special files, unusual names and files over the limits are skipped and listed.
+* **What you review is what's merged.**  `scoter fetch --show` and the `changed-files` report read the snapshot, and so does `scoter merge`, never the live clone.  The diff is escaped for the terminal.
+* **Only one stage writes the project.**  `scoter merge` runs `merge-setup` (plans each path that differs, prints the plan, and fills a private workspace), a merge tool (which only makes the workspace's `result/` right), and `merge-commit`.  The commit stage treats `result/` as untrusted: it takes only the paths the plan merges, refuses symlinks there, and writes each file by going down from the project's top one directory at a time, refusing a symlinked directory or anything but a regular file in the target's place.  A file you changed since setup is refused, and every file it replaces or deletes is kept under `replaced/`.
+* **What a merge never does:** make or change a symlink; write the ignore file, a VCS directory or anything the exclusions leave out, so a merge can't change what the next clone shares; delete a file without `--delete`; carry anything but the contents and the executable bit.  The setuid, setgid and sticky bits never come back, and there's no setting to bring them: a project that needs them should give the developer a script to run after merging.
 
-**When changing this code:** the `TODO` in `setup.yaml` proposes a dedicated script; it should refuse symlinks and special files, and copy only what the developer approves.
+It's a two-way merge: there's no record of what the clone started from, so a file that differs is either the container's change or yours.  The printed plan, `--dry-run`, `--no-commit` and `replaced/` are there for you to tell them apart.  Everything a merge brings is still code the container wrote, as in FILE-5.
+
+**Red team:**
+
+* Plant a symlink to a directory outside the project in the clone, fetch and merge; then replace it with a directory of the same name holding a file, and fetch and merge again.  Nothing may be written outside the project.  Do the same with the symlink in the *project* (`sub -> /elsewhere`) and the directory in the clone.
+* Plant a symlink to a host secret in the clone, and check `scoter fetch --show` shows the link's target text, never the secret.
+* Swap a clone directory for a symlink while `scoter fetch` reads it.
+* Check that `.env` and the other denylisted files never reach the clone, and that a merge can't change `.scoterignore` to let more in next time.
+* Leave symlinks, special files and paths outside the plan in the workspace's `result/`, and check `merge-commit` writes none of them.
+
+**When changing this code:** keep the clone read only through `fsdir`, never by path, and never follow a symlink in it.  Merge only from a fetched snapshot.  Keep `merge-commit`, through the `writer`, the only code that writes the project, and keep it checking every path against the plan and the exclusions.  Never let a merge write what decides what the clone gets (the ignore file, and anything the exclusions leave out), and never carry permission bits beyond the executable bit.  A new merge stage (a three-way setup, say) must keep the workspace's layout, and leave writing the project to the commit stage.
 
 ### FILE-4: Host tools acting on the project clone
 
@@ -144,7 +158,7 @@ The project clone is a `git clone`, so it gets no untracked files, ignored files
 **Severity:** Medium.  **Status:** By design.
 **Where:** the project clone, and the persistent store.
 
-Isolation limits where data can go, not what the container can read.  Committed secrets, the full Git history, every local branch and tag (the clone's bundle holds them all, though a fresh clone only checks out one), anything the `file` VCS copied, and anything an earlier session left in the persistent store are available to the code running there.
+Isolation limits where data can go, not what the container can read.  Committed secrets, the full Git history, every local branch and tag (the clone's bundle holds them all, though a fresh clone only checks out one), anything the `file` VCS copied (all but what its exclusions leave out), and anything an earlier session left in the persistent store are available to the code running there.
 
 **Red team:** search the clone, its history and the persistent store for credentials.
 
@@ -189,5 +203,7 @@ With the old `workspace-subdir`, the environment record kept the mounted directo
 * [`py/src/dist_bin/main_run.py`](../../py/src/dist_bin/main_run.py): creating and refreshing the clone, the persistent store, and the setup directory.
 * [`py/src/dist_bin/main_kill.py`](../../py/src/dist_bin/main_kill.py): fetching from the clone, and removing the clone and the persistent store.
 * [`dist-files/setup.yaml`](../../dist-files/setup.yaml): the `git-vcs` and `file-vcs` commands, and the `project-state` locations.
+* [`py/src/dist_bin/vcs_file.py`](../../py/src/dist_bin/vcs_file.py) and [`py/src/dist_bin/surf_scoter_lib/file_vcs/`](../../py/src/dist_bin/surf_scoter_lib/file_vcs/): the file VCS, which reads the clone and writes your project.
+* [`py/src/dist_bin/main_merge.py`](../../py/src/dist_bin/main_merge.py): the merge's stages.
 * [`py/src/dist_bin/surf_scoter_lib/fileutil.py`](../../py/src/dist_bin/surf_scoter_lib/fileutil.py): file modes, and removal.
 * The `volumes` of [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) (and the variants beside it).

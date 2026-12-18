@@ -89,6 +89,7 @@ jobs:
           - 08-envoy-gateway
           - 09-envoy-secrets
           - 10-compose-settings
+          - 11-file-vcs
     steps:
       - name: Free disk space
         # The dev-env image compiles the broker; the gateways add their own.

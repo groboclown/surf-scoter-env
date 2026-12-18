@@ -69,6 +69,11 @@ If you forget which direction these mean, remember that your `scoter` commands, 
    With git, you can also run `git diff HEAD...scoter/main`.
 4. When you're satisfied with the changes, you can run on your host `git merge scoter/main`.  To look over the result before it's committed, use `git merge --no-commit --no-ff scoter/main`, then `git diff --cached`.
 
+**Without Git (the file VCS).**  A project with `vcs: file` has no commits, so the same steps work on files, and always in two steps:
+
+1. `fetch` (or `scoter fetch`) copies the dev environment's files into a private snapshot, and lists the riskier changes.  `fetch --show` shows them as a diff.
+2. `merge` (or `scoter merge`) prints the plan, then brings the changes into your project.  Try `scoter merge --dry-run` first; `--tool interactive` asks about each file.  It never makes symlinks, never touches `.scoterignore`, deletes files only with `--delete`, and keeps every file it replaced.  See [Merging with the file VCS](security/files.md#merging-with-the-file-vcs).
+
 For Git, there's a bit of oddness you may have noticed.  Your usual `git pull` then `git push` operations in the dev environment are different.  You need your `git pull`, but you skip out the `git push` and instead use `scoter fetch` from the host.  Running `git push` in the dev environment causes an error.
 
 ### Extract Logs

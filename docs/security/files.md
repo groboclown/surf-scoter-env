@@ -27,7 +27,7 @@ The clone is the `project-clone` directory itself, mounted whole.  Nothing the c
 
 `scoter run` never runs Git in the clone, which would read its configuration and run its hooks, which the container controls ([FILE-1](files-attack-vectors.md#file-1-scoter-run-runs-git-inside-the-project-clone)).  Instead, each run bundles your repository's branches and tags into `project.bundle` in the read-only setup directory (`refresh-bundle`), unless given `--no-project-fetch`.  A fresh clone's `origin` points at that bundle's path in the container (`set-clone-origin`), and Git in the container fetches it: the distribution's dev container does as it starts, updating the `origin/*` branches but never the working tree.  `--clean-project-clone` (or `--clean-project`) removes it and starts from a fresh clone.
 
-With no `vcs`, `scoter` creates an empty clone directory.  The `file` VCS setting copies the project with `cp -R`, which *does* carry untracked and ignored files into the container.
+With no `vcs`, `scoter` creates an empty clone directory.  With `vcs: file`, for a project without version control, `scoter run` copies the project's files into the clone, each written anew, leaving out a guarded denylist (`file-vcs: value-lists: clone-exclude`: VCS directories, `.env` files, keys and credential directories), what the project's `.scoterignore` names, and symlinks that lead out of the project (see [Merging with the file VCS](#merging-with-the-file-vcs)).  Everything else in the project directory, untracked or not, goes into the container.
 
 ### Ownership
 
@@ -79,9 +79,44 @@ Review what arrives as untrusted code before merging.  For each branch you name,
 Your IDE connects to the container over SSH, rather than opening the clone's folder on the host.
 
 
+## Merging with the file VCS
+
+A project with `vcs: file` has no commits, so the file VCS copies files.  It keeps to the same rules as Git's: nothing runs in the clone, the clone is only read as data, and your project is written only after you've seen what's coming ([FILE-3](files-attack-vectors.md#file-3-the-file-vcs-merge)).
+
+**What the clone gets.**  Every file in your project, but for:
+
+* the denylist, `file-vcs: value-lists: clone-exclude`: VCS directories (`.git`, `.hg`, `.svn` and others), `.env` files, keys (`*.pem`, `*.key`, `id_rsa*` ...) and credential directories (`.ssh`, `.aws`, `.gnupg` ...).  Its patterns are those of `fetch-review-paths`: one without a `/` matches any part of a path, and case is ignored.  It's guarded against removals, so a setup that drops an entry is reported.  A per-project way to loosen it, in your own configuration rather than the project, is planned;
+* what the project's `.scoterignore` names (`values: ignore-file`), a subset of `.gitignore`: `name` anywhere, `dir/` for a directory only, `/top` or `a/b` anchored at the top, `*`, `?`, `[...]` and `**`, case ignored.  It can only leave more out: `!` isn't supported.  It's read from your project, never the clone;
+* the tools' own state, when it's inside the project;
+* a symlink that's absolute, or leads out of the project.
+
+**Bringing work back is two steps,** always:
+
+1. `scoter fetch` (or `scoter fetch LABEL`) copies the clone's files, as data, into the file VCS's private state directory (`project-state: paths: vcs-state-dir`), as a snapshot named `clone` (or `LABEL`).  It lists what the merge would change that needs a close look, as for Git, and what it skipped (special files, unusual names, files over the limits).  `scoter fetch --show` shows the changes as a diff, escaped for the terminal.  Fetch again to pick up the container's newer work.
+2. `scoter merge` (or `scoter merge LABEL`) merges that snapshot, never the live clone, in three stages:
+    * **setup** compares your project with the snapshot, prints the plan (`add`, `modify`, `delete`, `kept`, `refused`, for each path that differs), and fills a private workspace: `current/` (yours), `incoming/` (the snapshot's) and `result/` (a copy of `current/` to start);
+    * **a merge tool** makes `result/` what your project should become.  `two-way`, the default (`values: merge-tool`), takes every incoming change; `interactive` asks about each; `--tool none` stops for you to edit `result/` by hand;
+    * **commit** writes your project from `result/`, and is the only stage that does.
+
+    `--dry-run` prints the plan and writes nothing; `--no-commit` stops after the tool.  `scoter merge --continue` then commits what's in `result/`, and `scoter merge --abort` throws the workspace away.
+
+**It's a two-way merge.**  There's no record of what the clone started from, so a file that differs is either the container's change or yours, and taking the incoming copy overwrites an edit you made on your host since.  Read the plan, or use `--dry-run`, `--tool interactive` or `--no-commit`.  The commit refuses a file you changed after setup, and keeps every file it replaces or deletes in the state directory's `replaced/`.
+
+**What a merge never does:**
+
+* make or change a symlink (a symlink in the snapshot is `refused`; make it yourself if you want it);
+* write `.scoterignore`, a VCS directory, or anything the exclusions leave out, so a merge can't change what the next clone gets;
+* delete a file, unless you give `--delete`;
+* carry permission bits beyond the executable bit.  A replaced file keeps its own read and write bits; a new one gets your umask's.  The setuid, setgid and sticky bits, ownership and group are never carried, and there's no setting to carry them.  A project that needs them (system tools, say) should give its developers a script to run after a merge, which they can read before they run it.
+
+**Your own merge tool.**  Add `runs: merge-tool-NAME` to the `file-vcs` section of your setup, and use it with `scoter merge --tool NAME` (or set `values: merge-tool`).  It runs with the workspace as its working directory, given `{x:workspace}`, `{x:plan}`, `{x:current}`, `{x:incoming}`, `{x:result}` and `{x:base}`, and only has to leave `result/` as it should be; for Meld's directory comparison, `merge-tool-meld: [meld, '{x:result}', '{x:incoming}']`.  Exiting with anything but 0 stops the merge, keeping the workspace.  The commit stage checks whatever it leaves.  Remember that `incoming/` holds what the container wrote: don't open it in an IDE that acts on a folder's settings ([FILE-4](files-attack-vectors.md#file-4-host-tools-acting-on-the-project-clone)).
+
+The file VCS can't give a running clone your newer files, as `scoter push` does for Git: fetch and merge its work, then run with `--clean-project-clone` for a fresh clone.
+
+
 ## Adding a VCS implementation
 
-A project's `vcs` value picks a `NAME-vcs` section of the [system configuration](../system-config-file.md), whose `runs` create the project clone, refresh it, show its changes and bring them back.  Those commands run on your host with your privileges, and most of them handle the container's files, so a new implementation is security-sensitive.  The [`git-vcs` and `file-vcs` sections](../../dist-files/setup.yaml) are the examples; `git-vcs` is the reference, and `file-vcs` currently fails several of the points below (see [FILE-3](files-attack-vectors.md#file-3-the-file-vcs-merge)).
+A project's `vcs` value picks a `NAME-vcs` section of the [system configuration](../system-config-file.md), whose `runs` create the project clone, refresh it, show its changes and bring them back.  Those commands run on your host with your privileges, and most of them handle the container's files, so a new implementation is security-sensitive.  The [`git-vcs` and `file-vcs` sections](../../dist-files/setup.yaml) are the examples: `git-vcs` for a VCS that reads the clone with its own tools, `file-vcs` (with [`vcs_file.py`](../../py/src/dist_bin/vcs_file.py)) for one that has to read it as files ([FILE-3](files-attack-vectors.md#file-3-the-file-vcs-merge)).
 
 ### Creating the clone (`local-clone`)
 
@@ -107,6 +142,12 @@ A project's `vcs` value picks a `NAME-vcs` section of the [system configuration]
 * **Read only objects for `changed-files`**, as for the pull's reports below: no working tree, external diff programs or text conversion, which the fetched commits' `.gitattributes` could name.  Report every changed file, links and submodules as such, and its name as it is: `scoter` shows an unusual name escaped, and points it out.
 * **Keep what comes back apart from your own names.**  Git's commands fetch into `refs/remotes/scoter/`, and leave the clone's tags behind (`--no-tags`): Git reads a tag before a branch of the same name.
 
+`scoter merge` runs `merge-changes` (`{x:branch}`) in your repository, for a VCS that merges in one step.  A VCS that merges in stages, as the file VCS does, gives `merge-setup`, `merge-commit` and `merge-abort` (`{x:root}`, `{x:branch}`; `--delete` and `--dry-run` follow the command's own arguments) and one or more `merge-tool-NAME`.  `merge-setup` prints its plan on standard error, and on standard output a `surf-scoter-file-vcs-merge-setup-1` report naming the workspace's directories (`workspace`, `plan`, `current`, `incoming`, `result`, `base`), which the tool is given as `{x:...}` values.
+
+* **Merge only what was fetched,** never the live clone: what you reviewed is then what's merged.
+* **Write the project in one stage,** the commit, and treat what a merge tool left as untrusted: only the paths the plan merges, no symlinks, nothing through a symlinked directory, and nothing you changed since setup.
+* **Never write what decides what the clone gets,** such as the ignore file, so a merge can't widen the next clone.
+
 ### Reporting committed files (`list-files`, `show-file`, `file-status`)
 
 The pull asks these what the project's files are at a commit, and whether the files it copied are committed (see [user-owned project files](../contributors/user-owned-project-files.md#vcs-reports)).  What they print decides what the developer is told is committed.
@@ -122,6 +163,7 @@ The pull asks these what the project's files are at a commit, and whether the fi
 ### General
 
 * **Give instructions for your VCS** in `values: fetched-hint`, `pushed-hint` and `bundled-hint`, which the tools add to their messages after `scoter fetch`, `scoter push`, and a push that only bundled; `{x:branch}` is the branch.  Point people at reviewing before merging, and at merging without committing where the VCS can.
+* **Give `values: default-branch`** if your VCS has no branches: `scoter fetch` and `scoter merge` use it when no branch is named.
 * **Set `ignore-file`,** so that, if you keep the project state inside the project, the project's own VCS ignores those directories rather than committing or scanning them.  `scoter run` adds them to it only when they're inside the project.
 * **Treat `{x:...}` values as untrusted text.**  Pass them as single arguments in `runs` templates; never build shell command lines from them.
 * **Recheck the [file access attack vectors](files-attack-vectors.md)** against the new implementation, and add any new risk it brings as a vector there.
