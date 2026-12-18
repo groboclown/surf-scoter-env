@@ -22,7 +22,7 @@ from surf_scoter_lib.user_config import UserConfig
 
 from .dist_helper import HAVE_GENERATOR, NEEDS_GENERATOR, DistTest
 
-GATEWAYS = ("squid", "seekrit", "envoy")
+GATEWAYS = ("squid", "envoy")
 ENGINES = ("podman", "docker")
 VALUES = {
     "firewall-image": "fw", "firewall-name": "h-fr", "gateway-image": "gw", "gateway-name": "h-ng",
@@ -101,7 +101,7 @@ class DistComposeTest(DistTest):
                 tmpfs = services["gateway"].get("tmpfs", [])
                 self.assertEqual(
                     [t.split(":")[0] for t in tmpfs],
-                    {"squid": [], "seekrit": ["/run/seekrit"], "envoy": ["/run/envoy"]}[gateway],
+                    {"squid": [], "envoy": ["/run/envoy"]}[gateway],
                 )
                 self.assertEqual(rendered["volumes"]["persistent-store"]["name"], "vol")
                 self.assertEqual(
@@ -114,7 +114,8 @@ class DistComposeTest(DistTest):
         rendered = compose.render(compose.assemble(self.config("squid", "podman")).document, VALUES)
         legacy = json.loads((FIXTURES / "legacy-squid-podman.json").read_text(encoding="utf-8"))
         # The intended differences: each gateway variant brings its own
-        # tmpfs, so Squid no longer gets the seekrit and Envoy gateways'; and
+        # tmpfs, so Squid no longer gets the other gateways' (the legacy file
+        # still has the since-removed seekrit gateway's); and
         # podman-compose is told not to make a pod, which Podman before 6
         # refuses with `userns_mode`.
         self.assertEqual(

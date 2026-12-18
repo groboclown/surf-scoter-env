@@ -5,7 +5,7 @@ Much of what keeps an environment contained comes not from the project or from S
 * the default system configuration, [`dist-files/setup.yaml`](../../dist-files/setup.yaml);
 * the compose frame that wires the containers together, [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml), and the variant that fills in each container's service, in [`dist-files/defaults`](../../dist-files/defaults/);
 * the firewall container, [`containers/firewall-router`](../../containers/firewall-router/);
-* the gateway container: Squid, [`containers/network-gateway-squid`](../../containers/network-gateway-squid/), by default, or seekrit-proxy, [`containers/network-gateway-seekrit`](../../containers/network-gateway-seekrit/).
+* the gateway container: Squid, [`containers/network-gateway-squid`](../../containers/network-gateway-squid/), by default, or Envoy, [`containers/network-gateway-envoy`](../../containers/network-gateway-envoy/).
 
 You can replace every one of them but the frame through your own [system configuration](../system-config-file.md); the frame belongs to the installation, and is changed only there.
 
@@ -47,7 +47,7 @@ These keys from [`dist-files/setup.yaml`](../../dist-files/setup.yaml) carry the
 | `dev-env: values: network-gateway-reads-tls` | Whether the gateway is given the run's CA key; set by the gateway variant | `'yes'` only for a gateway that looks inside TLS: any gateway given the key can intercept the dev container's TLS to any host.  With it, the key is readable by others, so keep the resources directory inside one only you can use. |
 | `dev-env: runs: network-gateway-mk-ca` | Makes each run's CA, which the dev container trusts | A CA that's reused, or whose key others can read, lets anyone with it intercept the dev container's TLS to any host.  Keep it new for each run, with its key readable only by you. |
 | `dev-env: runs: network-gateway-mk-leaf` | Makes a certificate for each host the Envoy gateway reads, signed by the run's CA | A certificate for a host the rules don't name, or for a wildcard or a CA, lets the gateway's holder intercept more than the rules say.  Keep it to the one host it's given (`{x:subject}`, `{x:san}`), a server certificate, not a CA. |
-| `dev-env: runs: network-gateway-post-start`, `docker: runs: exec-stdin` | Give the gateway what it needs once running: the seekrit and Envoy gateways' secrets; `post-start` is set by the gateway variant | They handle your secret values.  `exec-stdin` must pass them on standard input, without a TTY, and to the gateway's container only. |
+| `dev-env: runs: network-gateway-post-start`, `docker: runs: exec-stdin` | Give the gateway what it needs once running: the Envoy gateway's secrets; `post-start` is set by the gateway variant | They handle your secret values.  `exec-stdin` must pass them on standard input, without a TTY, and to the gateway's container only. |
 | `dev-env: value-lists: network-gateway-ports`, `network-gateway-tls-ports` | The ports egress rules may use, and of those, where `https` rules (and their secrets) are allowed | Keep `network-gateway-ports` the same as the firewall's: a port the firewall drops gives a rule that fails, and opening a port in the firewall without listing it here leaves it unused.  A port in `network-gateway-tls-ports` lets the gateway read, and inject secrets into, traffic on it, so list only ports where the upstream speaks TLS.  Both are guarded. |
 | `dev-env: paths: firewall-router`, `network-gateway` | The network containers; set by the firewall and gateway variants | Replacing these replaces the network.  Recheck every property. |
 | `dev-env: values: *-image` | Image names for the containers | An image from a registry rather than a local build means trusting whoever publishes it. |
@@ -92,8 +92,8 @@ The frame and the distribution's variants wire up these properties:
 | Firewall health check, and `gateway` waits for `service_healthy` | firewall variant (the frame `requires` it), frame | N6: the proxy starts only once the rules are loaded |
 | No `ports:`, `privileged`, host namespaces or runtime socket on any service | frame (checked) | N5 |
 | Setup directory mounted read-only, gateway configuration not mounted in the dev container | frame | N2: the container can't change its own allowed hosts |
-| The run's CA: the certificate mounted read-only in `dev`, the key only in a gateway that reads TLS | frame | Only that gateway can sign certificates the dev container trusts ([SQUID-3](network-gateway-squid-attack-vectors.md#squid-3-the-runs-ca-with-a-gateway-that-doesnt-use-it), [SEEKRIT-3](network-gateway-seekrit-attack-vectors.md#seekrit-3-the-interception-ca)) |
-| A tmpfs at the gateway's `/run/seekrit` (seekrit) or `/run/envoy` (Envoy) | gateway variant | The gateway's secrets arrive through a socket there, never a file ([SEEKRIT-2](network-gateway-seekrit-attack-vectors.md#seekrit-2-secrets-in-the-gateways-memory-and-their-delivery)) |
+| The run's CA: the certificate mounted read-only in `dev`, the key only in a gateway that reads TLS | frame | Only that gateway can sign certificates the dev container trusts ([SQUID-3](network-gateway-squid-attack-vectors.md#squid-3-the-runs-ca-with-a-gateway-that-doesnt-use-it), [ENVOY-5](network-gateway-envoy-attack-vectors.md#envoy-5-the-runs-ca-key-kept-from-the-gateway)) |
+| A tmpfs at the gateway's `/run/envoy` (Envoy) | gateway variant | The gateway's secrets arrive through a socket there, never a file ([ENVOY-10](network-gateway-envoy-attack-vectors.md#envoy-10-secrets-in-the-gateways-memory-and-their-delivery)) |
 | No fixed subnet on `isolated` | frame | N7: each environment gets its own subnet |
 | Process, memory, CPU and log limits | each variant | Contained resource use |
 
@@ -136,7 +136,7 @@ When changing it, keep these properties:
 
 ## The gateway container
 
-The gateway variant (`dev-env: role-variants: gateway`) chooses the gateway, and carries its settings together: `dev-env: paths: network-gateway`, `values: network-gateway-image`, `network-gateway-name`, `network-gateway-config-mount` and `network-gateway-reads-tls`, and `runs: network-gateway-write-config` and `network-gateway-post-start`.  No setup file can set them too.  The distribution has [`squid`](../../dist-files/defaults/gateway/squid.yaml) (the default), [`seekrit`](../../dist-files/defaults/gateway/seekrit.yaml) and [`envoy`](../../dist-files/defaults/gateway/envoy.yaml).  Either way, the setup's `dev-env: value-lists: network-gateway-ports` must match the ports the firewall lets out.
+The gateway variant (`dev-env: role-variants: gateway`) chooses the gateway, and carries its settings together: `dev-env: paths: network-gateway`, `values: network-gateway-image`, `network-gateway-name`, `network-gateway-config-mount` and `network-gateway-reads-tls`, and `runs: network-gateway-write-config` and `network-gateway-post-start`.  No setup file can set them too.  The distribution has [`squid`](../../dist-files/defaults/gateway/squid.yaml) (the default) and [`envoy`](../../dist-files/defaults/gateway/envoy.yaml).  Either way, the setup's `dev-env: value-lists: network-gateway-ports` must match the ports the firewall lets out.
 
 ### Gateway: Squid
 
@@ -158,40 +158,14 @@ When changing it, keep these properties:
 * Only port 443 is allowed.
 * Squid stays unprivileged and without capabilities.
 * The blocked destination list stays in the image, out of reach of the user and the project.
-* There's no TLS interception.  For that, use the seekrit gateway, whose analysis is its [attack vectors page](network-gateway-seekrit-attack-vectors.md).
+* There's no TLS interception.  For that, use the Envoy gateway, whose analysis is its [attack vectors page](network-gateway-envoy-attack-vectors.md).
 * Its `network-gateway-reads-tls` stays `'no'`, so it's never given the run's CA key.
 
 Its own weak points are on the [Squid gateway attack vectors](network-gateway-squid-attack-vectors.md) page.
 
-### Gateway: seekrit
-
-[`containers/network-gateway-seekrit`](../../containers/network-gateway-seekrit/) builds [seekrit-proxy](https://github.com/seekritdev/proxy) from a pinned upstream commit, with Surf Scoter's [patches](../../containers/network-gateway-seekrit/patches/), into a `scratch` image: the binary, and nothing else, not even a shell.  It runs as an unprivileged user (65532), with no capabilities, logs JSON to standard output (`scoter netlog` reads it), and stops on `SIGINT`.  It provides N2, backs up N3, and reads the hosts with `https` rules.
-
-[`gateway_seekrit.py`](../../py/src/dist_bin/gateway_seekrit.py) writes its configuration (`/user-space/gateway/seekrit-proxy.toml`):
-
-1. Refuse any host without a rule (`unmatched_host_policy = "deny"`).
-2. A `tls` rule's host is passed through untouched (`intercept = false`), on its rules' ports.
-3. An `https` or `http` rule's host is read, on its rule's port, with its methods; an `https` rule's `secrets` may be filled in (`allow`).
-4. Never put a secret into plain HTTP (`plaintext_injection = "refuse"`).
-5. Refuse destinations that resolve to private, loopback, link-local or special-purpose addresses (`[egress]`), connecting only to the address checked.
-6. Scrub the values it put into a request out of that request's response (`[redaction]`).
-7. Take the secrets after starting, once, over a socket in `/run/seekrit` (`[secrets] source = "inject"`).
-
-It refuses wildcard hosts, and one host with rules it can't tell apart.  The run's CA is at `/user-space/ca`, with `network-gateway-reads-tls: 'yes'`.  Once it starts, `network-gateway-post-start` ([`gateway_postrun_seekrit.py`](../../py/src/dist_bin/gateway_postrun_seekrit.py)) reads your secret store and gives it the values the rules name.
-
-When changing it, keep these properties:
-
-* Every host without a rule refused, and `tls` hosts passed through, not read.
-* Secrets only over TLS, only to the exact hosts and methods of the rules naming them.
-* The secrets only ever in its memory: never in its configuration, environment, files or logs, nor on a command line.
-* The gateway unprivileged, without capabilities or a shell, and its build pinned by full commit hash, with every patch applied cleanly.
-* `network-gateway-reads-tls: 'yes'` for it, and the resources directory inside one only you can use.
-
-Its own weak points are on the [seekrit gateway attack vectors](network-gateway-seekrit-attack-vectors.md) page.
-
 ### Gateway: Envoy
 
-[`containers/network-gateway-envoy`](../../containers/network-gateway-envoy/) runs [Envoy](https://www.envoyproxy.io)'s distroless image, pinned by digest: no shell, no package manager.  It runs as an unprivileged user (65532), with no capabilities, two worker threads, and its access log as JSON on standard output (`scoter netlog` reads it).  It provides N2, and backs up N3.  It passes `tls` rules through, on any port in `network-gateway-ports`, each rule on its own port, and reads `https` rules for exact hosts, on the ports in `network-gateway-tls-ports`, to check their methods, and fills in the secrets those rules name, in request header values, with Surf Scoter's secrets filter (a Wasm module built into its image).  The secrets reach it after it starts, from `network-gateway-post-start` (`gateway_postrun_envoy.py`), into its memory only; see [ENVOY-10](network-gateway-envoy-attack-vectors.md#envoy-10-secrets-in-the-gateways-memory-and-their-delivery).
+[`containers/network-gateway-envoy`](../../containers/network-gateway-envoy/) runs [Envoy](https://www.envoyproxy.io)'s distroless image, pinned by digest: no shell, no package manager.  It runs as an unprivileged user (65532), with no capabilities, two worker threads, and its access log as JSON on standard output (`scoter netlog` reads it).  It provides N2, and backs up N3.  It passes `tls` rules through, on any port in `network-gateway-ports`, each rule on its own port, and reads `https` rules for exact hosts, on the ports in `network-gateway-tls-ports`, to check their methods, and fills in the secrets those rules name, in request header values, with Surf Scoter's secrets filter (a Wasm module built into its image).  The secrets reach it after it starts, from `network-gateway-post-start` (`gateway_postrun_envoy.py`), into its memory only; see [ENVOY-10](network-gateway-envoy-attack-vectors.md#envoy-10-secrets-in-the-gateways-memory-and-their-delivery).  The placeholder it fills is `{{seekrit:NAME}}`: the name is kept from the former seekrit gateway, for compatibility, and is only a fixed string.
 
 For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.io/docs/envoy/v1.36.12/configuration/http/http_filters/dynamic_forward_proxy_filter), which resolves the requested host and connects to it.  Envoy's documentation warns that such a proxy is open to confused deputy attacks.  [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) writes its configuration (`/user-space/gateway/envoy.json`) so that:
 
@@ -222,9 +196,9 @@ Its own weak points are on the [Envoy gateway attack vectors](network-gateway-en
 
 **Restarts need verification (N6).**  The firewall and gateway use `restart: unless-stopped`.  Confirm that if the firewall container restarts, the gateway can't keep carrying traffic without the rules in place.
 
-**The gateway is a large attack surface.**  If it's subverted, N4 still limits it to TCP 443 on public addresses, but not to the allowed hosts.  A subverted seekrit gateway also holds the plaintext of the hosts it reads, your secrets and the run's CA key.
+**The gateway is a large attack surface.**  If it's subverted, N4 still limits it to TCP 443 on public addresses, but not to the allowed hosts.  A subverted Envoy gateway also holds the plaintext of the hosts it reads, their certificates' keys and your secrets, but not the run's CA key.
 
-**The seekrit gateway's secrets live in its memory.**  After a gateway restart, they're gone until `scoter gateway-post-start`; anyone who can `docker exec` into it can give it values of their own first.
+**The Envoy gateway's secrets live in its memory.**  After a gateway restart, they're gone until `scoter gateway-post-start`; anyone who can `docker exec` into it can give it values of their own first.
 
 **The image's default list allows nothing.**  The gateway image has an empty `/user-space/egress-hosts.txt`, so its configuration parses; `scoter run` mounts the list it made over it.
 
@@ -241,11 +215,11 @@ Run these against a running environment whenever you change any of these files. 
 6. No container publishes a port: `podman port HOSTNAME`, and the same for `HOSTNAME-fr` and `HOSTNAME-ng`.
 7. Two environments started at once each get their own isolated network: `podman network ls`.
 
-With the seekrit gateway, also:
+With the Envoy gateway, also:
 
 8. A `tls` host shows its own certificate, not the run's CA: `curl -sv https://pypi.org/ 2>&1 | grep issuer`.
 9. A secret goes only where its rule says, and the container holds only the placeholder: `printenv NAME` shows `{{seekrit:NAME}}`, and `scoter netlog` shows the request `with NAME`.
-10. A method the rule doesn't give is refused with a 403, and a placeholder in a plain `http://` request too.
+10. A method the rule doesn't give is refused with a 403, and a placeholder in the path or query string too.
 11. No value shows in `podman inspect HOSTNAME-ng`, `podman logs HOSTNAME-ng`, or the gateway's configuration.
 
-[`07-seekrit-gateway`](../../integration-tests/07-seekrit-gateway/run.sh) checks these.
+[`08-envoy-gateway`](../../integration-tests/08-envoy-gateway/run.sh) and [`09-envoy-secrets`](../../integration-tests/09-envoy-secrets/run.sh) check these.

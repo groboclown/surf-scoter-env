@@ -62,7 +62,6 @@ def _state(status: str = "running", age_seconds: float = 1.0) -> dict[str, objec
 # stand-in for `docker exec` records it.
 TEST_INJECTOR = gateway_secrets.Injector(
     command=("/inject", "--socket", "/run/test/inject.sock"),
-    allow_token=True,
     socket_closes=True,
     skip_without_names=False,
 )
@@ -140,7 +139,7 @@ class PayloadTest(_Base):
 
     def test_no_names_needs_no_store(self) -> None:
         """No secrets named: an empty set, with no store at all."""
-        self.assertEqual(json.loads(gateway_secrets.payload(self.config(), [], allow_token=True)), {"values": {}})
+        self.assertEqual(json.loads(gateway_secrets.payload(self.config(), [])), {"values": {}})
 
     @unittest.skipUnless(POSIX, "file modes")
     def test_values(self) -> None:
@@ -151,21 +150,15 @@ class PayloadTest(_Base):
             f'B = {{ command = [{json.dumps(sys.executable)}, "-c", "print(\\"from-command\\")"] }}\n'
             'UNUSED = { value = "never sent" }\n'
         )
-        data = json.loads(gateway_secrets.payload(self.config(), ["A", "B"], allow_token=True))
+        data = json.loads(gateway_secrets.payload(self.config(), ["A", "B"]))
         self.assertEqual(data, {"values": {"A": "literal", "B": "from-command"}})
 
     @unittest.skipUnless(POSIX, "file modes")
-    def test_token(self) -> None:
-        """A seekrit.dev token instead of values."""
+    def test_no_token(self) -> None:
+        """The former seekrit gateway's `seekrit-token` key is refused, without quoting it."""
         self.write_store('seekrit-token = { value = "skt_abc" }\n')
-        self.assertEqual(json.loads(gateway_secrets.payload(self.config(), ["A"], allow_token=True)), {"token": "skt_abc"})  # nosec: B105  # A test value.
-
-    @unittest.skipUnless(POSIX, "file modes")
-    def test_no_token_when_not_allowed(self) -> None:
-        """A gateway that can't use a token (`allow_token=False`): a store with one is refused."""
-        self.write_store('seekrit-token = { value = "skt_abc" }\n')
-        with self.assertRaisesRegex(gateway_secrets.StoreErr, "give the values in `\\[secrets\\]`") as caught:
-            gateway_secrets.payload(self.config(), ["A"], allow_token=False)
+        with self.assertRaisesRegex(gateway_secrets.StoreErr, "can only have `\\[secrets\\]`") as caught:
+            gateway_secrets.payload(self.config(), ["A"])
         self.assertNotIn("skt_abc", str(caught.exception))
 
     @unittest.skipUnless(POSIX, "file modes")
@@ -175,7 +168,7 @@ class PayloadTest(_Base):
             ("[secrets]\nA = { value = \"x\" }\n", 0o644, "make it readable only by you"),
             ("[secrets]\nA = { value = \"x\" }\n", 0o640, "make it readable only by you"),
             ("[secrets]\nB = { value = \"s3cr3t\" }\n", 0o600, "doesn't have"),
-            ('seekrit-token = { value = "t" }\n[secrets]\nA = { value = "x" }\n', 0o600, "give one"),
+            ('seekrit-token = { value = "s3cr3t" }\n[secrets]\nA = { value = "x" }\n', 0o600, "can only have"),
             ("other = 1\n", 0o600, "can only have"),
             ("[secrets]\nA = \"s3cr3t\"\n", 0o600, "must be `{ value"),
             ("[secrets]\nA = { value = \"x\", command = [\"echo\"] }\n", 0o600, "must be `{ value"),
@@ -191,18 +184,18 @@ class PayloadTest(_Base):
             with self.subTest(text=text, mode=oct(mode)):
                 self.write_store(text, mode)
                 with self.assertRaises(gateway_secrets.StoreErr) as caught:
-                    gateway_secrets.payload(self.config(), ["A"], allow_token=True)
+                    gateway_secrets.payload(self.config(), ["A"])
                 self.assertIn(expect, str(caught.exception))
                 self.assertNotIn("s3cr3t", str(caught.exception))
 
     def test_no_store(self) -> None:
         """A name, but no store, or no store setting."""
         with self.assertRaisesRegex(gateway_secrets.StoreErr, "no secret store"):
-            gateway_secrets.payload(self.config(), ["A"], allow_token=True)
+            gateway_secrets.payload(self.config(), ["A"])
         config = self.config()
         config.raw()["resolved"]["project-state"]["paths"]["secret-store"] = None  # type: ignore[index]
         with self.assertRaisesRegex(gateway_secrets.StoreErr, "has no `project-state: paths: secret-store`"):
-            gateway_secrets.payload(config, ["A"], allow_token=True)
+            gateway_secrets.payload(config, ["A"])
 
     @unittest.skipUnless(POSIX, "symlinks")
     def test_store_place(self) -> None:
@@ -212,7 +205,7 @@ class PayloadTest(_Base):
         os.chmod(real, 0o600)
         self.store.symlink_to(real)
         with self.assertRaisesRegex(gateway_secrets.StoreErr, "symlink"):
-            gateway_secrets.payload(self.config(), ["A"], allow_token=True)
+            gateway_secrets.payload(self.config(), ["A"])
         self.store.unlink()
         inside = self.project / "store.toml"
         inside.write_text("[secrets]\nA = { value = \"x\" }\n", encoding="utf-8")
@@ -220,7 +213,7 @@ class PayloadTest(_Base):
         config = self.config()
         config.raw()["resolved"]["project-state"]["paths"]["secret-store"] = str(inside)  # type: ignore[index]
         with self.assertRaisesRegex(gateway_secrets.StoreErr, "the project directory"):
-            gateway_secrets.payload(config, ["A"], allow_token=True)
+            gateway_secrets.payload(config, ["A"])
 
     @unittest.skipUnless(POSIX, "file modes")
     def test_program_in_the_project(self) -> None:
@@ -230,7 +223,7 @@ class PayloadTest(_Base):
         os.chmod(program, 0o755)  # nosec: B103  # A test program, in a test directory.
         self.write_store(f"[secrets]\nA = {{ command = [{json.dumps(str(program))}] }}\n")
         with self.assertRaisesRegex(gateway_secrets.StoreErr, "would run the project's code"):
-            gateway_secrets.payload(self.config(), ["A"], allow_token=True)
+            gateway_secrets.payload(self.config(), ["A"])
 
 
 class ScriptTest(_Base):

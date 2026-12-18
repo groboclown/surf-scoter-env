@@ -4,10 +4,9 @@
 Each gateway logs in its own way; a parser per gateway (by the setup's
 `dev-env: values: network-gateway-name`) turns its lines into the same
 events.  Squid sees only each `CONNECT`, so its events say which hosts were
-reached or refused.  Envoy and seekrit also see inside the hosts they read,
-so theirs say which requests were made and what they got (Envoy also says
-how much each tunnel carried); seekrit's say which secrets went in (by name:
-it never logs a value).
+reached or refused.  Envoy also sees inside the hosts it reads, so its
+events say which requests were made and what they got, how much each tunnel
+carried, and which secrets went in (by name: it never logs a value).
 
 Everything in the log came from the dev container (a host name is whatever
 it asked for), so every field is cleaned before it's shown, and an egress
@@ -24,7 +23,7 @@ from . import gateway, jdata, review
 
 # The actions an event can have.
 TUNNEL = "tunnel"      # passed through untouched (Squid: every CONNECT it allows)
-INTERCEPT = "intercept"  # the gateway reads it (seekrit)
+INTERCEPT = "intercept"  # the gateway reads it (Envoy)
 DENY = "deny"          # refused at the connection
 REQUEST = "request"    # one request the gateway read, and what it got
 CLOSED = "closed"      # a tunnel ended, with what it carried
@@ -131,50 +130,6 @@ def _str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def parse_seekrit(line: str) -> Event | None:
-    """An event from a line of seekrit-proxy's JSON log (`SEEKRIT_LOG_FORMAT=json`);
-    None for any line that isn't one of its access events."""
-    line = line.strip()
-    if not line.startswith("{"):
-        return None
-    try:
-        data = json.loads(line)
-    except ValueError:
-        return None
-    if not isinstance(data, dict) or data.get("target") != "seekrit_access":
-        return None
-    try:
-        when = datetime.datetime.fromisoformat(str(data.get("timestamp")))
-    except ValueError:
-        return None
-    if when.tzinfo is None:
-        return None
-    host = _str(data.get("host"))
-    if not host:
-        return None
-    port = _int(data.get("port"))
-    kind = data.get("event")
-    if kind == "connect":
-        action = _str(data.get("action"))
-        if action not in (TUNNEL, INTERCEPT, DENY):
-            return None
-        return Event(when, action, host, port, reason=_str(data.get("reason")))
-    if kind == "request":
-        injected = _str(data.get("injected")) or ""
-        return Event(
-            when, REQUEST, host, port,
-            method=_str(data.get("method")), path=_str(data.get("path")),
-            status=_int(data.get("status")),
-            injected=tuple(name for name in injected.split(",") if name),
-        )
-    if kind == "tunnel_closed":
-        return Event(
-            when, CLOSED, host, port, reason=_str(data.get("error")),
-            bytes_up=_int(data.get("bytes_up")), bytes_down=_int(data.get("bytes_down")),
-        )
-    return None
-
-
 # Envoy's access log types (`%ACCESS_LOG_TYPE%`): a tunnel opened; a request
 # (or tunnel) ended.
 _ENVOY_TUNNEL = "DownstreamTunnelSuccessfullyEstablished"
@@ -269,7 +224,6 @@ Parser = Callable[[str], "Event | None"]
 
 PARSERS: dict[str, Parser] = {
     "squid": parse_squid,
-    "seekrit": parse_seekrit,
     "envoy": parse_envoy,
 }
 

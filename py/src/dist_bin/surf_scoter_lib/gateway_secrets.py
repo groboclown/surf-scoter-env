@@ -1,10 +1,9 @@
 #SPDX:MIT
 """Giving a running network gateway its secrets: shared by the gateways' post-start scripts.
 
-A gateway that fills in secrets (seekrit, Envoy) gets them after it starts:
-the setup's `dev-env: runs: network-gateway-post-start` runs its script
-(`gateway_postrun_seekrit.py`, `gateway_postrun_envoy.py`) once the gateway
-has started, and `scoter gateway-post-start` runs it again after the gateway
+A gateway that fills in secrets (the Envoy gateway) gets them after it
+starts: the setup's `dev-env: runs: network-gateway-post-start` runs its
+script (`gateway_postrun_envoy.py`) once the gateway has started, and `scoter gateway-post-start` runs it again after the gateway
 restarts.  This reads the secret names the egress rules give, and their
 values from your secret store (the setup's `project-state: paths:
 secret-store`), and sends them over `docker: runs: exec-stdin`: the
@@ -20,11 +19,6 @@ The secret store is a TOML file only you can read, outside the project:
     [secrets]
     GITHUB_TOKEN = { command = ["gh", "auth", "token"] }
     OTHER_KEY = { value = "..." }
-
-or, instead of `[secrets]`, a seekrit.dev service token, which gives the
-values itself, for a gateway that can use one (`Injector.allow_token`):
-
-    seekrit-token = { command = ["pass", "show", "seekrit/my-project"] }
 
 Only the secrets the rules name are sent.  A name the rules give that the
 store doesn't have stops it before anything is sent.  It never prints a value.
@@ -62,8 +56,8 @@ POLL_SECONDS = 2.0
 # The gateway makes its socket as it starts: missing longer than this after
 # the container started, it's gone, after a delivery.
 SOCKET_WINDOW_SECONDS = 60.0
-# A gateway's inject command's exit codes (`seekrit-proxy inject`'s, which
-# `envoy-inject` shares): taken; refused; couldn't reach the socket.
+# A gateway's inject command's exit codes (`envoy-inject`'s): taken;
+# refused; couldn't reach the socket.
 INJECT_TAKEN = 0
 INJECT_REFUSED = 1
 INJECT_UNREACHABLE = 2
@@ -73,7 +67,6 @@ EXIT_ERROR = 2
 LOG_TAIL_LINES = 40
 LOG_SECONDS = 30.0
 
-TOKEN_KEY = "seekrit-token"  # nosec: B105  # The store's key name, not a token.
 SECRETS_KEY = "secrets"
 
 
@@ -87,8 +80,7 @@ class Injector:
 
     `command`: what to run in the gateway's container (with `docker: runs:
     exec-stdin`), which reads the JSON payload on its standard input and
-    exits with one of the `INJECT_*` codes.  `allow_token`: whether it can
-    take a seekrit.dev token in place of the values.  `socket_closes`:
+    exits with one of the `INJECT_*` codes.  `socket_closes`:
     whether the gateway removes its socket after a delivery, so a socket
     missing well after it started means it already has one.
     `skip_without_names`: whether a gateway whose rules name no secrets is
@@ -96,7 +88,6 @@ class Injector:
     """
 
     command: tuple[str, ...]
-    allow_token: bool
     socket_closes: bool
     skip_without_names: bool
 
@@ -144,11 +135,9 @@ def read_store(config: UserConfig, path: Path) -> dict[str, object]:
         # The parser's message can quote the file; give only where.
         line = getattr(err, "lineno", None)
         raise StoreErr(f"the secret store {path} isn't TOML" + (f" (line {line})" if line else "")) from None
-    unknown = sorted(set(store) - {TOKEN_KEY, SECRETS_KEY})
+    unknown = sorted(set(store) - {SECRETS_KEY})
     if unknown:
-        raise StoreErr(f"the secret store {path} has {', '.join(unknown)}; it can only have `{TOKEN_KEY}` or `[{SECRETS_KEY}]`")
-    if TOKEN_KEY in store and SECRETS_KEY in store:
-        raise StoreErr(f"the secret store {path} has both `{TOKEN_KEY}` and `[{SECRETS_KEY}]`; give one")
+        raise StoreErr(f"the secret store {path} has {', '.join(unknown)}; it can only have `[{SECRETS_KEY}]`")
     return store
 
 
@@ -208,12 +197,10 @@ def entry_value(config: UserConfig, entry: object, what: str) -> str:
     return value
 
 
-def payload(config: UserConfig, names: list[str], allow_token: bool) -> bytes:
-    """What the gateway's `inject` reads: the token, or the named values.
+def payload(config: UserConfig, names: list[str]) -> bytes:
+    """What the gateway's `inject` reads: the named values.
 
-    With no names, an empty set of values: the gateway's socket closes, and
-    it has nothing to give.  Without `allow_token` (a gateway that can't
-    resolve one, such as Envoy), a store with a token is refused.
+    With no names, an empty set of values, and the store isn't read.
     """
     if not names:
         return json.dumps({"values": {}}).encode("utf-8")
@@ -224,13 +211,6 @@ def payload(config: UserConfig, names: list[str], allow_token: bool) -> bytes:
             "`project-state: paths: secret-store`"
         )
     store = read_store(config, path)
-    if TOKEN_KEY in store and not allow_token:
-        raise StoreErr(
-            f"the secret store {path} has `{TOKEN_KEY}`, which this gateway can't use; "
-            f"give the values in `[{SECRETS_KEY}]`"
-        )
-    if TOKEN_KEY in store:
-        return json.dumps({"token": entry_value(config, store[TOKEN_KEY], f"`{TOKEN_KEY}`")}).encode("utf-8")
     secrets = store.get(SECRETS_KEY, {})
     if not isinstance(secrets, dict):
         raise StoreErr(f"`[{SECRETS_KEY}]` in the secret store {path} must be a table")
@@ -413,7 +393,7 @@ def run(argv: Sequence[str], injector: Injector) -> int:
     if injector.skip_without_names and not names:
         return 0
     try:
-        data = payload(config, names, injector.allow_token)
+        data = payload(config, names)
     except (OSError, SurfScoterErr) as err:
         log.error("Can't give the network gateway its secrets", err=err)
         return EXIT_FAILED

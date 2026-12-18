@@ -1,6 +1,6 @@
 # Squid Gateway Attack Vectors
 
-The weak points of the Squid network gateway ([`containers/network-gateway-squid`](../../containers/network-gateway-squid/)), the default, measured against the [network's required properties](network.md#required-properties).  The weak points every gateway shares are on the [network attack vectors](network-attack-vectors.md) page; the other gateway's are on the [seekrit gateway](network-gateway-seekrit-attack-vectors.md) page.  See the [attack vector overview](attack-vectors.md) for how to read the severity and status labels.
+The weak points of the Squid network gateway ([`containers/network-gateway-squid`](../../containers/network-gateway-squid/)), the default, measured against the [network's required properties](network.md#required-properties).  The weak points every gateway shares are on the [network attack vectors](network-attack-vectors.md) page; the other gateway's are on the [Envoy gateway](network-gateway-envoy-attack-vectors.md) page.  See the [attack vector overview](attack-vectors.md) for how to read the severity and status labels.
 
 Squid only sees each `CONNECT`: the host and port, never what's inside.  It enforces `tls` rules on port 443, and refuses every other kind of rule, so the project can't ask it for more than it can check.
 

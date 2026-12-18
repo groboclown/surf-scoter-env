@@ -359,8 +359,7 @@ project-state:
         # `mounts: project-clone`.  Nothing the container can write is above it.
         project-clone-dir: ${project-state-dir}/project-clone
         # Your secret store for the project (TOML; see docs/system-config-file.md):
-        # the values of the secrets its egress rules name (`secrets: [NAME]`), or
-        # a seekrit.dev token that gives them.
+        # the values of the secrets its egress rules name (`secrets: [NAME]`).
         # Yours alone: you write it, `scoter` only reads it, when the gateway
         # starts, and never copies it, mounts it or records what's in it.  Only
         # this path is in the configuration.  Keep it outside the project, its
@@ -575,11 +574,9 @@ dev-env:
     #     (see docs/security/network.md).  It enforces the project's egress
     #     rules, as far as it can, and refuses to start with a rule it can't
     #     enforce.  `squid` (containers/network-gateway-squid) tunnels TLS;
-    #     `seekrit` (containers/network-gateway-seekrit) can also look inside
-    #     TLS to check a request and fill in secrets; `envoy`
-    #     (containers/network-gateway-envoy) passes `tls` rules through and
-    #     reads `https` rules, checking their methods and filling in their
-    #     secrets (as values: it can't use a seekrit.dev token).
+    #     `envoy` (containers/network-gateway-envoy) passes `tls` rules
+    #     through and reads `https` rules, checking their methods and filling
+    #     in their secrets.
     #   * dev: the dev container's limits, and what features and your
     #     per-project settings may change in it.
     # A variant is `ROLE/NAME.yaml` in the first `compose-search` directory

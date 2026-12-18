@@ -4,7 +4,7 @@
 A Surf Scoter sub-command.
 
 `scoter run` runs the setup's `dev-env: runs: network-gateway-post-start`
-once the gateway starts.  What it gives (the seekrit gateway's secrets) is
+once the gateway starts.  What it gives (the Envoy gateway's secrets) is
 held only in the gateway's memory, so a gateway that restarted has lost it:
 this gives it again, with the configuration the environment runs.
 """

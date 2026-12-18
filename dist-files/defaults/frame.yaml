@@ -102,6 +102,7 @@ compose:
         GIT_SSL_CAINFO: /run/scoter-ca/ca-bundle.pem
         # The secrets the egress rules name: each ssh session gets
         # `NAME={{seekrit:NAME}}`, which the gateway fills in.  Names only.
+        # (The `seekrit:` prefix is kept from the former seekrit gateway.)
         SCOTER_SECRET_NAMES: "${run:secret-names}"
       # The long form, so no value can add mount options.  The persistent
       # store is a volume, not a host directory: host commands can't reach it.

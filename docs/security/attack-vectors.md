@@ -9,7 +9,6 @@ Each area has its own page:
 
 * [Runtime network](network-attack-vectors.md) (`NET`), whichever gateway it runs, and each gateway's own:
     * [The Squid gateway](network-gateway-squid-attack-vectors.md) (`SQUID`), the default
-    * [The seekrit gateway](network-gateway-seekrit-attack-vectors.md) (`SEEKRIT`), which reads TLS and fills in secrets
     * [The Envoy gateway](network-gateway-envoy-attack-vectors.md) (`ENVOY`), which passes `tls` rules through and reads `https` rules
 * [The development container](dev-container-attack-vectors.md) (`DEV`)
 * [File access](files-attack-vectors.md) (`FILE`)
@@ -81,7 +80,7 @@ A few patterns show up across the areas, and are worth watching for in any new c
 * **Found, then copied.**  The project's files are read once, defensively, into a copy, and nothing parses or runs them in place.  Any new lookup, setting or default that reaches the live project brings back what the pull removed (VER-23, VER-24).
 * **The review must show everything it approves.**  A value that reaches the host but isn't in the review is approved unseen (VER-3, DEV-2, FILE-10).
 * **State that outlives a session.**  Anything the container can leave in the project clone (its `.git`) or its persistent store is input to the next session, and the clone is input to the host (DEV-16, FILE-1).
-* **Secrets the container can use but not read.**  The seekrit gateway keeps your secrets out of the container, but anything there can still use one toward the host its rule names, put it where that host stores it, or get it echoed back.  Bind each secret to exact hosts and narrow methods, and never let a value reach a file, a command line, an environment or a log (SEEKRIT-1, SEEKRIT-2, SEEKRIT-4, SEEKRIT-10).
+* **Secrets the container can use but not read.**  The Envoy gateway keeps your secrets out of the container, but anything there can still use one toward the host its rule names, put it where that host stores it, or get it echoed back.  Bind each secret to exact hosts and narrow methods, and never let a value reach a file, a command line, an environment or a log (ENVOY-9, ENVOY-10, ENVOY-11, ENVOY-12, ENVOY-14).
 * **Differences between runtimes.**  Rootful and rootless runtimes, Docker and Podman, and VM-based runtimes on macOS and Windows behave differently, so tests on one don't cover the others (NET-3, NET-8, DEV-4, BRIDGE-12).
 
 

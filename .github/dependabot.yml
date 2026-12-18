@@ -41,7 +41,6 @@ updates:
       - /containers/dev-env
       - /containers/firewall-router
       - /containers/network-gateway-envoy
-      - /containers/network-gateway-seekrit
       - /containers/network-gateway-squid
     schedule:
       interval: weekly

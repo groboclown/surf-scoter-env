@@ -19,20 +19,6 @@ SQUID_LOG = """\
 1794118406.597      0 172.25.63.80 TCP_DENIED/403 3442 CONNECT pypi.org:8443 - HIER_NONE/- text/html
 """
 
-# seekrit-proxy's own lines (SEEKRIT_LOG_FORMAT=json), its other messages too.
-SEEKRIT_LOG = """\
-{"timestamp":"2026-11-08T02:08:33.455846Z","level":"INFO","message":"forward proxy (MITM) listening","secrets":0,"hosts":1,"tunnels":2,"listen":"0.0.0.0:3128","target":"seekrit_proxy"}
-{"timestamp":"2026-11-08T02:08:35.892753Z","level":"INFO","message":"connect","event":"connect","host":"pypi.org","port":443,"action":"tunnel","reason":"tunnel_rule","target":"seekrit_access"}
-{"timestamp":"2026-11-08T02:08:47.543748Z","level":"INFO","message":"connect","event":"connect","host":"example.com","port":443,"action":"deny","reason":"no_rule","target":"seekrit_access"}
-{"timestamp":"2026-11-08T02:08:47.549908Z","level":"INFO","message":"connect","event":"connect","host":"api.github.com","port":443,"action":"intercept","reason":"rule","target":"seekrit_access"}
-{"timestamp":"2026-11-08T02:10:04.241632Z","level":"INFO","message":"request","event":"request","plane":"intercept","method":"GET","host":"api.github.com","port":443,"path":"/user","status":401,"duration_ms":155,"injected":"GITHUB_TOKEN","target":"seekrit_access"}
-{"timestamp":"2026-11-08T02:10:04.252024Z","level":"INFO","message":"request","event":"request","plane":"intercept","method":"POST","host":"api.github.com","port":443,"path":"/user","status":403,"duration_ms":0,"injected":"","target":"seekrit_access"}
-{"timestamp":"2026-11-08T02:08:47.598298Z","level":"INFO","message":"tunnel closed","event":"tunnel_closed","host":"pypi.org","port":443,"bytes_up":2051,"bytes_down":48377805,"duration_ms":11705,"target":"seekrit_access"}
-not json at all
-{"timestamp":"2026-11-08T02:10:05Z","target":"seekrit_access","event":"connect","host":"x.example.com","port":443,"action":"something-else"}
-"""
-
-
 # The Envoy gateway's access log lines (gateway_envoy.py's format), as Envoy
 # v1.36 wrote them: a tunnel, opened and ended; refusals of an unlisted host,
 # a port no rule has, and a plain request; a malformed request; a host that
@@ -97,6 +83,10 @@ class EnvoyTest(unittest.TestCase):
         )
         summary = netlog.summarize(events)
         self.assertEqual(dict(summary.injected), {"GITHUB_TOKEN": 1})  # nosec: B105  # A secret name and a count.
+        text = "\n".join(summary.lines())
+        self.assertIn("GET api.github.com/user -> 200  x1  with GITHUB_TOKEN", text)
+        self.assertIn("GITHUB_TOKEN", text.split("Secrets put into requests:")[1])
+        self.assertEqual(json.loads(json.dumps(events[1].to_json()))["injected"], ["GITHUB_TOKEN"])
 
     def test_read_host(self) -> None:
         """A read host: its `CONNECT` is an intercept; each request, what it got, or its refusal.
@@ -169,39 +159,8 @@ class SquidTest(unittest.TestCase):
         self.assertNotIn("Requests the gateway read", text)
 
 
-class SeekritTest(unittest.TestCase):
-    """Test reading seekrit-proxy's JSON log."""
-
-    def test_events(self) -> None:
-        """Connections, requests with the secrets put in, and closed tunnels; nothing else."""
-        events = netlog.parse(SEEKRIT_LOG.splitlines(), netlog.parse_seekrit)
-        self.assertEqual(
-            [(e.action, e.host, e.reason) for e in events],
-            [
-                ("tunnel", "pypi.org", "tunnel_rule"),
-                ("deny", "example.com", "no_rule"),
-                ("intercept", "api.github.com", "rule"),
-                ("request", "api.github.com", None),
-                ("request", "api.github.com", None),
-                ("closed", "pypi.org", None),
-            ],
-        )
-        get, post = events[3], events[4]
-        self.assertEqual((get.method, get.path, get.status, get.injected), ("GET", "/user", 401, ("GITHUB_TOKEN",)))
-        self.assertEqual((post.status, post.injected), (403, ()))
-        self.assertEqual((events[5].bytes_up, events[5].bytes_down), (2051, 48377805))
-        self.assertEqual(json.loads(json.dumps(get.to_json()))["injected"], ["GITHUB_TOKEN"])
-
-    def test_summary(self) -> None:
-        """Hosts, requests, and the secrets put in, by name; a rule suggested for the refused host."""
-        summary = netlog.summarize(netlog.parse(SEEKRIT_LOG.splitlines(), netlog.parse_seekrit))
-        text = "\n".join(summary.lines())
-        self.assertIn("GET api.github.com/user -> 401  x1  with GITHUB_TOKEN", text)
-        self.assertIn("POST api.github.com/user -> 403  x1", text)
-        self.assertIn("example.com:443", text)
-        self.assertIn("(no_rule)", text)
-        self.assertIn("GITHUB_TOKEN", text.split("Secrets put into requests:")[1])
-        self.assertEqual(summary.suggestions(), ["{host: example.com, protocol: tls}"])
+class SummaryTest(unittest.TestCase):
+    """Test the summary, whatever the gateway."""
 
     def test_nothing(self) -> None:
         self.assertEqual(netlog.summarize([]).lines(), ["Nothing in the gateway's log yet."])
@@ -214,15 +173,31 @@ class UntrustedTest(unittest.TestCase):
         """A host with terminal escapes is cleaned wherever it's shown, and no rule is suggested for it,
         nor for a wildcard."""
         evil = "evil.example.com\x1b]0;owned\x07"
+        refused = {
+            "bytes_down": 0, "bytes_up": 0, "code": 404, "flags": "NR", "route": None,
+            "type": "DownstreamEnd", "upstream": None,
+        }
         line = json.dumps({
-            "timestamp": "2026-11-08T02:10:05Z", "target": "seekrit_access", "event": "connect",
-            "host": evil, "port": 443, "action": "deny", "reason": "no_rule\x1b[2J",
+            **refused, "authority": f"{evil}:443", "method": "CONNECT", "path": None,
+            "time": "2026-11-17T02:16:47.615Z",
+        })
+        plain = json.dumps({
+            **refused, "authority": evil, "method": "GET\x1b[2J", "path": "/x\x1b[2J",
+            "time": "2026-11-17T02:16:47.700Z",
         })
         star = json.dumps({
-            "timestamp": "2026-11-08T02:10:06Z", "target": "seekrit_access", "event": "connect",
-            "host": "*.example.com", "port": 443, "action": "deny", "reason": "no_rule",
+            **refused, "authority": "*.example.com:443", "method": "CONNECT", "path": None,
+            "time": "2026-11-17T02:16:48.000Z",
         })
-        events = netlog.parse([line, star], netlog.parse_seekrit)
+        read = json.dumps({
+            "authority": "api.github.com", "bytes_down": 10, "bytes_up": 0, "code": 200, "flags": "-",
+            "host": "api.github.com", "injected": "GITHUB_TOKEN\x1b[2J", "method": "GET",
+            "path": "/\x1b]0;owned\x07", "plane": "request", "port": "443", "refused": None,
+            "route": "api.github.com:443", "time": "2026-11-17T02:16:49.000Z", "type": "DownstreamEnd",
+            "upstream": "140.82.112.5:443",
+        })
+        events = netlog.parse([line, plain, star, read], netlog.parse_envoy)
+        self.assertEqual(len(events), 4)
         summary = netlog.summarize(events)
         for text in [*summary.lines(), *(e.line() for e in events)]:
             self.assertNotIn("\x1b", text)
@@ -235,8 +210,8 @@ class FollowTest(unittest.TestCase):
 
     def test_only_new_events(self) -> None:
         """Each read, only the lines the last didn't have, in the log's order, whatever their times."""
-        lines = SEEKRIT_LOG.splitlines()
-        reads = [lines[:3], lines[:5], lines[:5], lines]
+        lines = ENVOY_READ_LOG.splitlines()
+        reads = [lines[:2], lines[:4], lines[:4], lines]
         sleeps = iter(range(len(reads) - 1))
 
         def sleep(_: float) -> None:
@@ -249,17 +224,16 @@ class FollowTest(unittest.TestCase):
             capture_log() as (out, _),
             self.assertRaises(KeyboardInterrupt),
         ):
-            main_netlog._follow_poll(UserConfig({}), "c", netlog.parse_seekrit, True)
+            main_netlog._follow_poll(UserConfig({}), "c", netlog.parse_envoy, True)
         shown = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual([(e["action"], e["host"], e["method"]) for e in shown], [
-            ("tunnel", "pypi.org", None), ("deny", "example.com", None),
             ("intercept", "api.github.com", None), ("request", "api.github.com", "GET"),
-            ("request", "api.github.com", "POST"),
+            ("request", "api.github.com", "POST"), ("request", "api.github.com", "GET"),
             # Logged with an earlier time than the line before it, and still shown.
-            ("closed", "pypi.org", None),
+            ("closed", "api.github.com", None),
         ])
 
     def test_gone(self) -> None:
         """A log that can't be read: it stops."""
         with mock.patch.object(main_netlog, "_log_lines", return_value=None):
-            self.assertEqual(main_netlog._follow_poll(UserConfig({}), "c", netlog.parse_seekrit, False), 1)
+            self.assertEqual(main_netlog._follow_poll(UserConfig({}), "c", netlog.parse_envoy, False), 1)

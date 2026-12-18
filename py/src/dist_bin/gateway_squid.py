@@ -47,7 +47,7 @@ def refusal(rule: gateway.Rule, ports: frozenset[int]) -> str | None:
     if rule.secrets:
         return (
             "the Squid gateway can't fill in secrets: it never sees inside TLS "
-            f"(`secrets: {', '.join(rule.secrets)}` needs the seekrit gateway)"
+            f"(`secrets: {', '.join(rule.secrets)}` needs the Envoy gateway)"
         )
     if rule.protocol == "https":
         return (

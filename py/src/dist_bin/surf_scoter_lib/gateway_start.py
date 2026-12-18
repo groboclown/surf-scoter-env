@@ -14,7 +14,7 @@ key it's given is readable by others, inside a directory that's readable by
 others.  Something above them must be yours alone, so only you, and the
 gateway through its mount, can reach the key.
 
-Some gateways need something once they're running, such as the seekrit
+Some gateways need something once they're running, such as the Envoy
 gateway's secrets, which are never in its configuration, environment, or
 files: the setup's `dev-env: runs: network-gateway-post-start` gives them.
 """
