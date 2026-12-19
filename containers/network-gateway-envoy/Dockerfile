@@ -7,7 +7,7 @@
 # the client `scoter` gives them to.  `--locked`: the dependencies are exactly
 # the committed Cargo.lock.  The filter targets `wasm32-unknown-unknown`, as
 # proxy-wasm 0.2's start-up code doesn't link with `wasm32-wasip1`'s.
-FROM public.ecr.aws/docker/library/rust:1.100.0-alpine3.24 AS build
+FROM public.ecr.aws/docker/library/rust:1.100.1-alpine3.24 AS build
 
 RUN apk add --no-cache musl-dev \
  && rustup target add wasm32-unknown-unknown
