@@ -177,12 +177,25 @@ def lock(
     say: Callable[[str], None] = log.info,
     review_with: Callable[[UserConfig, str, Path], int] = porcelain.run_reviewer,
 ) -> int:
-    """Review the unlocked copy, store it, and remove (or keep) the copy; 0 when it was approved."""
+    """Review the unlocked copy, store it, and remove (or keep) the copy; 0 when it was approved.
+
+    It replaces the configuration unlocked from, unless `options.name` is
+    another name, which stores it beside that one.
+    """
     ctx = context(config)
     link = ctx.link()
     if link is None or link.unlocked is None:
         say("Your configuration isn't unlocked: nothing to lock.")
         return 1
+    if options.name is not None:
+        # Before the review, not after it: the approval would refuse a name that's taken.
+        taken = configs.find_config(ctx.verified, link, options.name)
+        if taken is not None and taken.id != link.unlocked.from_id:
+            say(
+                f"There's already a configuration named `{review.clean(options.name)}`: lock under "
+                "another name, or `scoter remove` that one first.  Your configuration is still unlocked."
+            )
+            return 1
     root = unlocked.root(config, ctx.env_id)
     if keep is not None:
         check_keep(config, ctx, keep)

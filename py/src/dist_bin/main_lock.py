@@ -4,7 +4,10 @@
 A Surf Scoter sub-command.
 
 Review your unlocked configuration, store it as a locked configuration, and
-remove the unlocked copy (or rename it, with `--keep DIR`).  With
+remove the unlocked copy (or rename it, with `--keep DIR`).  It replaces the
+configuration you unlocked, unless `--name` gives it another name: then the
+one you unlocked stays as it was, so `scoter unlock` and `scoter lock --name
+NEW` copy a configuration.  With
 `--revert`, throw the edits away instead, and go back to the configuration
 you unlocked.
 """
@@ -47,7 +50,13 @@ def main(argv: Sequence[str]) -> int:
         "--keep", metavar="DIR", default=None,
         help="Rename the unlocked copy to DIR, a new directory outside the project and the tools' own, instead of removing it.",
     )
-    parser.add_argument("--name", default=None, help="The configuration's name (default: the one you unlocked's).")
+    parser.add_argument(
+        "--name", default=None,
+        help=(
+            "The configuration's name (default: the one you unlocked's).  Another name stores it "
+            "beside the one you unlocked, which stays; a name another configuration has is refused."
+        ),
+    )
     _review_options(parser)
     args = parser.parse_args(argv)
     keep = None if args.keep is None else Path(args.keep).absolute()

@@ -64,7 +64,9 @@ def approve(
     * the project (`scoter pull-project-config`): it's kept as `NAME.previous`, and the base,
       the provenance and the review timers are reset;
     * the unlocked copy (`scoter lock`): the configuration unlocked from is
-      retired, and the timers carry on, as a lock shows only what changed;
+      retired, and the timers carry on, as a lock shows only what changed.
+      Locked under another name, it's kept instead, so a new name copies a
+      configuration rather than renaming it;
     * the configuration in use (`scoter review`): it's retired, and the
       timers reset.
 
@@ -112,6 +114,9 @@ def approve(
         replaced = _replaced(link, kind, provenance.source)
         old = None if replaced is None else configs.load_config(verified, link.id, replaced)
         name = name or (old.name if old is not None else configs.DEFAULT_NAME)
+        if kind == seed.FROM_UNLOCKED and old is not None and name != old.name:
+            # Locked under another name: a new configuration beside the one unlocked from, which stays.
+            replaced = old = None
         configs.check_name(configs.previous_name(name))
         inspection.build.store(verified)
         if kind == seed.FROM_PROJECT:
