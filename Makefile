@@ -372,7 +372,7 @@ python-bandit:
 # The tests that start no containers (their container tool is a stand-in),
 # and those that build the images and run an environment.
 IT_LOCAL_TESTS ?= 01-pull-and-remove 02-re-pull 04-lock-and-unlock 05-cleanup 06-init
-IT_CONTAINER_TESTS ?= 03-run-and-kill 08-envoy-gateway 09-envoy-secrets 10-compose-settings
+IT_CONTAINER_TESTS ?= 03-run-and-kill 08-envoy-gateway 09-envoy-secrets 10-compose-settings 11-file-vcs
 # The container tool the tests drive: docker, or anything that takes its commands.
 IT_CONTAINER_TOOL ?= $(DOCKER)
 

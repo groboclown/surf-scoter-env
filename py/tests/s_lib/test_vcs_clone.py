@@ -74,6 +74,19 @@ class VcsSectionTest(unittest.TestCase):
             vcs_clone.vcs_section(_config("git"), "hg")
 
 
+class DefaultBranchTest(unittest.TestCase):
+    """The label a VCS without branches uses."""
+
+    def test_default_branch(self) -> None:
+        """None when unset; the value when it's a plain branch name; an error otherwise."""
+        self.assertIsNone(vcs_clone.default_branch(_config("git"), "git-vcs"))
+        config = _config("file", {"file-vcs": {"values": {"default-branch": "clone"}}})
+        self.assertEqual("clone", vcs_clone.default_branch(config, "file-vcs"))
+        config = _config("file", {"file-vcs": {"values": {"default-branch": "a..b"}}})
+        with self.assertRaises(ConfigErr):
+            vcs_clone.default_branch(config, "file-vcs")
+
+
 class TempTest(unittest.TestCase):
     """A temporary directory, and a recorder for the commands run."""
 

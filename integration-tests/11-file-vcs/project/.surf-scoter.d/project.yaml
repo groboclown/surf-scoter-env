@@ -1,0 +1,7 @@
+# A sample project for the file VCS: the distribution's dev-env container (by
+# name), with no version control, reaching one host through the gateway.
+container:
+  dev-container: dev-env
+vcs: file
+egress:
+  - {host: registry.npmjs.org, protocol: tls}

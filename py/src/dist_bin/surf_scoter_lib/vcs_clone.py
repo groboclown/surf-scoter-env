@@ -137,6 +137,9 @@ CHANGED_FILES_RUN = "changed-files"
 # them, how to fetch the bundle there.  `{x:branch}` is the branch (or
 # `BRANCH`).
 FETCHED_HINT = "fetched-hint"
+# For a VCS without branches (the file VCS): the label a fetch or merge uses
+# when no branch is named, rather than every branch (`values:`).
+DEFAULT_BRANCH = "default-branch"
 PUSHED_HINT = "pushed-hint"
 BUNDLED_HINT = "bundled-hint"
 HINT_BRANCH = "{x:branch}"
@@ -170,6 +173,12 @@ def fetch_changes(
     if section is None or not project_clone_dir or not project_dir:
         log.error("Can't fetch: the project has no version control system, or no clone.")
         return False
+    if branch is None:
+        try:
+            branch = default_branch(config, section)
+        except ConfigErr as err:
+            log.error("Can't fetch", err=err)
+            return False
     run = FETCH_ALL_RUN if branch is None else FETCH_ONE_RUN
     if not config.has_run(section, run):
         log.error(f"Can't fetch: `{section}` has no `runs: {run}`, so it can't fetch from the clone.")
@@ -196,6 +205,17 @@ def fetch_changes(
     if branch is None:
         log.info("Fetch a branch by name (`scoter fetch BRANCH`) to have its riskier changes pointed out.")
     return True
+
+
+def default_branch(config: UserConfig, vcs: str) -> str | None:
+    """The VCS's `values: default-branch`, which must be a plain branch name; None when it has none."""
+    found = config.optional_value(vcs, DEFAULT_BRANCH)
+    if not found:
+        return None
+    problem = branch_name_problem(found)
+    if problem:
+        raise ConfigErr(f"`{vcs}: values: {DEFAULT_BRANCH}` {found!a}: {problem}")
+    return found
 
 
 def vcs_hint(config: UserConfig, vcs: str, key: str, branch: str | None = None) -> str | None:
