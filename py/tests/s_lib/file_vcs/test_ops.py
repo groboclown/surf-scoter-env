@@ -165,7 +165,8 @@ class FetchTest(OpsCase):
         text = "\n".join(ops.show(self.project, store, "clone", self.opts()))
         self.assertIn("+2\\x1b[31m", text)
         self.assertNotIn("\x1b", text)
-        self.assertIn(f"symlink -> {self.tmp / 'secret'}", text)
+        # The target as the platform keeps it (Windows writes an absolute one as `\\?\C:\...`).
+        self.assertIn(f"symlink -> {os.readlink(self.clone_dir / 'link')}", text)
         self.assertNotIn("TOP SECRET", text)
         self.assertIn("--- yours/gone", text)
 

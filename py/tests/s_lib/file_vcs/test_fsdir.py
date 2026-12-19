@@ -50,7 +50,8 @@ class FsDirTest(TmpCase):
             for name in ("dir-link", "secret"):
                 with self.subTest(name=name), self.assertRaises(fsdir.FsDirErr):
                     top.open_dir(name)
-            self.assertEqual(str(self.tmp / "secret"), top.readlink("file-link"))
+            # The target as the platform keeps it (Windows writes an absolute one as `\\?\C:\...`).
+            self.assertEqual(os.readlink(self.tmp / "file-link"), top.readlink("file-link"))
 
     def test_bad_names(self) -> None:
         """A name is one entry, never a path."""
