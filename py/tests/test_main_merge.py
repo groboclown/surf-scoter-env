@@ -24,8 +24,8 @@ RECORDER = (
     "open(os.environ['RECORD'], 'a').write(json.dumps([os.getcwd(), *sys.argv[1:]]) + '\\n'); "
     "ws = os.environ.get('WORKSPACE', '/ws'); "
     "_ = sys.argv[1] == 'merge-setup' and sys.stdout.write(os.environ.get('REPORT') or json.dumps({"
-    "'$schema': 'surf-scoter-file-vcs-merge-setup-1', 'workspace': ws, 'plan': ws + '/plan.json', "
-    "**{d: ws + '/' + d for d in ('current', 'incoming', 'result', 'base')}})); "
+    "'$schema': 'surf-scoter-file-vcs-merge-setup-1', 'workspace': ws, 'plan': os.path.join(ws, 'plan.json'), "
+    "**{d: os.path.join(ws, d) for d in ('current', 'incoming', 'result', 'base')}})); "
     "sys.exit(int(os.environ.get('EXIT_' + sys.argv[1].replace('-', '_'), '0')))"
 )
 

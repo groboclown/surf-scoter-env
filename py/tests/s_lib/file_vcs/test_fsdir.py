@@ -5,7 +5,7 @@ import unittest
 
 from surf_scoter_lib.file_vcs import fsdir
 
-from .helper import TmpCase
+from .helper import POSIX_MODES, TmpCase
 
 
 class FsDirTest(TmpCase):
@@ -39,9 +39,12 @@ class FsDirTest(TmpCase):
         (self.tmp / "dir").mkdir()
         os.symlink(self.tmp / "secret", self.tmp / "file-link")
         os.symlink(self.tmp / "dir", self.tmp / "dir-link")
-        os.mkfifo(self.tmp / "pipe")
+        unreadable = ["file-link", "dir"]
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.tmp / "pipe")
+            unreadable.append("pipe")
         with fsdir.open_root(self.tmp) as top:
-            for name in ("file-link", "pipe", "dir"):
+            for name in unreadable:
                 with self.subTest(name=name), self.assertRaises(fsdir.FsDirErr):
                     top.read(name, 100)
             for name in ("dir-link", "secret"):
@@ -75,7 +78,8 @@ class FsDirTest(TmpCase):
         """Create, rename, symlink, unlink and remove, all within the directory."""
         with fsdir.open_root(self.tmp) as top:
             top.create("new", b"data", 0o640, exact=True)
-            self.assertEqual(0o640, os.stat(self.tmp / "new").st_mode & 0o777)
+            if POSIX_MODES:
+                self.assertEqual(0o640, os.stat(self.tmp / "new").st_mode & 0o777)
             with self.assertRaises(FileExistsError):
                 top.create("new", b"again", 0o644)
             top.replace("new", "moved")
@@ -115,7 +119,9 @@ class FsDirTest(TmpCase):
         fsdir.FORCE_PATHS[0] = True
         (self.tmp / "d").mkdir()
         with fsdir.open_root(self.tmp / "d") as held:
-            os.rmdir(self.tmp / "d")
+            # Moved aside, not removed: `old` keeps its inode, so the new `d`
+            # can't be given the same one (as Linux would after an rmdir).
+            os.rename(self.tmp / "d", self.tmp / "old")
             with self.assertRaises(fsdir.FsDirErr):
                 held.names()
             (self.tmp / "d").mkdir()

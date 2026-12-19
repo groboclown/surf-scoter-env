@@ -6,10 +6,11 @@ import stat
 import unittest
 from pathlib import Path
 
+from surf_scoter_lib import fileutil
 from surf_scoter_lib.file_vcs import fsdir, ignore, manifest, walk
 from surf_scoter_lib.vcs_files import Kind
 
-from .helper import TmpCase
+from .helper import POSIX_MODES, TmpCase
 
 SHA_X = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
 
@@ -30,22 +31,27 @@ class WalkTest(TmpCase):
         self.write(tree / "run.sh", "#!/bin/sh", 0o755)
         self.write(tree / "sub" / "suid", "s", 0o4755)
         self.write(tree / "big", "x" * 100)
-        self.write(tree / "odd\x1bname", "x")
-        self.write(tree / "colon:name", "x")
+        # Windows refuses the first name, and makes an alternate data stream of the second.
+        odd = [] if fileutil.is_windows() else ["odd\x1bname", "colon:name"]
+        for name in odd:
+            self.write(tree / name, "x")
         os.symlink("/etc/passwd", tree / "link")
-        os.mkfifo(tree / "pipe")
+        has_pipe = hasattr(os, "mkfifo")
+        if has_pipe:
+            os.mkfifo(tree / "pipe")
         self.write(tree / ".env", "SECRET=1")
         items, record = self._walk(ignore.load([".env"], "", None), walk.Limits(max_file_bytes=50))
         self.assertEqual(Kind.FILE, items["a.txt"].kind)
-        self.assertEqual(Kind.EXECUTABLE, items["run.sh"].kind)
-        self.assertTrue(items["sub/suid"].special_bits)
+        self.assertEqual(Kind.EXECUTABLE if POSIX_MODES else Kind.FILE, items["run.sh"].kind)
+        self.assertEqual(POSIX_MODES, items["sub/suid"].special_bits)
         self.assertEqual(Kind.SYMLINK, items["link"].kind)
         self.assertEqual(b"/etc/passwd", items["link"].data)
         self.assertEqual({"a.txt", "run.sh", "sub/suid", "link"}, set(items))
-        self.assertIn("special file", record.skipped["pipe"])
+        if has_pipe:
+            self.assertIn("special file", record.skipped["pipe"])
         self.assertIn("larger", record.skipped["big"])
-        self.assertIn("unusual name", record.skipped["odd\x1bname"])
-        self.assertIn("unusual name", record.skipped["colon:name"])
+        for name in odd:
+            self.assertIn("unusual name", record.skipped[name])
         self.assertIn("left out", record.skipped[".env"])
 
     def test_limits(self) -> None:
@@ -118,8 +124,9 @@ class StoreTest(TmpCase):
 
     def test_private(self) -> None:
         """The store and its directories are the user's alone."""
-        for path in (self.tmp / "state", self.tmp / "state" / "blobs"):
-            self.assertEqual(0o700, stat.S_IMODE(os.stat(path).st_mode))
+        if POSIX_MODES:
+            for path in (self.tmp / "state", self.tmp / "state" / "blobs"):
+                self.assertEqual(0o700, stat.S_IMODE(os.stat(path).st_mode))
         with self.assertRaises(manifest.ManifestErr):
             manifest.Store(Path("relative"))
 

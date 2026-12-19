@@ -12,7 +12,9 @@ The project clone is the container's, and it can change while it's read.
 Elsewhere (Windows), a `Dir` works by path, and checks before each use that
 the directory is still the one it opened (its device and inode), and that a
 file it opened is the one it looked at.  That narrows the window rather than
-closing it; the clone's files are still only read as data there.
+closing it; the clone's files are still only read as data there.  A
+read-only file there can't be removed or renamed over, as it can in a
+writable POSIX directory, so its read-only attribute is cleared first.
 """
 import os
 import stat
@@ -23,6 +25,7 @@ from typing import Self
 from .. import fileutil
 from ..err import SurfScoterErr
 
+# `os.replace` shares `os.rename`'s implementation, but only `os.rename` is listed in `supports_dir_fd`.
 _DIR_FD_FUNCS = (os.open, os.stat, os.mkdir, os.unlink, os.rmdir, os.rename, os.readlink, os.symlink)
 # Whether this platform can do everything through directory file descriptors.
 HAS_DIR_FD: bool = all(f in os.supports_dir_fd for f in _DIR_FD_FUNCS) and os.listdir in os.supports_fd
@@ -177,14 +180,38 @@ class Dir:
             out.flush()
             os.fsync(out.fileno())
 
+    def _unlock(self, name: str) -> bool:
+        """On Windows, clear a regular file's read-only attribute, which stops it being removed or replaced.
+
+        Whether it was cleared.  A symlink is never touched (`chmod` would
+        change its target).
+        """
+        if self._fd is not None or not fileutil.is_windows():
+            return False
+        st = self.lstat(name)
+        if st is None or not stat.S_ISREG(st.st_mode) or st.st_mode & stat.S_IWRITE:
+            return False
+        os.chmod(self._at(name), stat.S_IWRITE)
+        return True
+
     def replace(self, source: str, target: str) -> None:
         """Rename the entry `source` over `target`, both in this directory."""
         here = self._here()
-        os.rename(self._at(source), self._at(target), src_dir_fd=here, dst_dir_fd=here)
+        try:
+            os.replace(self._at(source), self._at(target), src_dir_fd=here, dst_dir_fd=here)
+        except PermissionError:
+            if not self._unlock(target):
+                raise
+            os.replace(self._at(source), self._at(target), src_dir_fd=here, dst_dir_fd=here)
 
     def unlink(self, name: str) -> None:
         """Remove a file or a symlink (never what it points at)."""
-        os.unlink(self._at(name), dir_fd=self._here())
+        try:
+            os.unlink(self._at(name), dir_fd=self._here())
+        except PermissionError:
+            if not self._unlock(name):
+                raise
+            os.unlink(self._at(name), dir_fd=self._here())
 
     def rmdir(self, name: str) -> None:
         """Remove an empty directory."""

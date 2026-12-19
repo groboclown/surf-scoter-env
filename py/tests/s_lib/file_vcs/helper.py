@@ -6,7 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from surf_scoter_lib import fileutil
 from surf_scoter_lib.file_vcs import fsdir
+
+# Windows has no POSIX modes: no permission, exec, setuid or setgid bits to set or see.
+POSIX_MODES = not fileutil.is_windows()
 
 
 class TmpCase(unittest.TestCase):

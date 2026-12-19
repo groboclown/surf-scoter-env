@@ -7,7 +7,7 @@ import unittest
 
 from surf_scoter_lib.file_vcs import ignore, writer
 
-from .helper import TmpCase
+from .helper import POSIX_MODES, TmpCase
 
 
 def _sha(data: bytes) -> str:
@@ -31,7 +31,8 @@ class WriterTest(TmpCase):
         self.writer.write("a/b/new.sh", b"run", True, None)
         path = self.project / "a" / "b" / "new.sh"
         self.assertEqual(b"run", path.read_bytes())
-        self.assertTrue(os.stat(path).st_mode & stat.S_IXUSR)
+        if POSIX_MODES:
+            self.assertTrue(os.stat(path).st_mode & stat.S_IXUSR)
         self.assertEqual([], self.writer.saved)
 
     def test_replace_keeps_mode_and_old_copy(self) -> None:
@@ -39,7 +40,8 @@ class WriterTest(TmpCase):
         path = self.write(self.project / "f", "old", 0o4640)
         self.writer.write("f", b"new", True, _sha(b"old"))
         self.assertEqual(b"new", path.read_bytes())
-        self.assertEqual(0o750, stat.S_IMODE(os.stat(path).st_mode))
+        if POSIX_MODES:
+            self.assertEqual(0o750, stat.S_IMODE(os.stat(path).st_mode))
         self.assertEqual(b"old", (self.replaced / "f").read_bytes())
         self.assertEqual(["f"], self.writer.saved)
         self.assertEqual([], [n for n in os.listdir(self.project) if n.startswith(writer.TEMP_PREFIX)])
@@ -96,7 +98,8 @@ class WriterTest(TmpCase):
         self.write(self.project / "f", "x", 0o755)
         sha, mode = self.writer.current("f") or ("", 0)
         self.assertEqual(_sha(b"x"), sha)
-        self.assertTrue(mode & stat.S_IXUSR)
+        if POSIX_MODES:
+            self.assertTrue(mode & stat.S_IXUSR)
         self.write(self.project / "file", "x")
         with self.assertRaises(writer.WriteErr):
             self.writer.current("file/below")

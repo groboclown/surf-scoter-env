@@ -26,7 +26,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import fetch_review, fileutil, log
+from .. import argutil, fetch_review, fileutil, log
 from ..vcs_files import Kind
 from . import difftext, fsdir, workspace
 from .ignore import Exclusions
@@ -233,7 +233,7 @@ def two_way(ws: Path) -> int:
 
 def interactive(ws: Path, ask: Callable[[str], str] = log.ask, is_tty: Callable[[], bool] | None = None) -> int:
     """A merge tool that asks, for each path, whether to take the incoming change."""
-    tty = is_tty() if is_tty is not None else os.isatty(0)
+    tty = is_tty() if is_tty is not None else argutil.can_ask()
     if not tty:
         log.error("The interactive merge tool needs a terminal to ask on.")
         return 2
@@ -241,7 +241,10 @@ def interactive(ws: Path, ask: Callable[[str], str] = log.ask, is_tty: Callable[
     dirs = _dirs(ws)
     for rel, p in sorted(plan.acted().items()):
         while True:
-            answer = ask(f"{p.action} {fetch_review.shown_path(rel)}: [t]ake it, [k]eep yours, [d]iff, [q]uit? (k) ")
+            try:
+                answer = ask(f"{p.action} {fetch_review.shown_path(rel)}: [t]ake it, [k]eep yours, [d]iff, [q]uit? (k) ")
+            except (EOFError, KeyboardInterrupt):
+                answer = "q"
             answer = answer.strip().lower()[:1] or "k"
             if answer == "t":
                 _take(dirs, rel, p)

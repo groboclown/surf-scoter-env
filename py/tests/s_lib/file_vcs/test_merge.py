@@ -10,6 +10,7 @@ from surf_scoter_lib.file_vcs.workspace import Action
 from surf_scoter_lib.vcs_files import Kind
 
 from ...log_capture import capture_log
+from .helper import POSIX_MODES
 from .test_ops import OpsCase
 
 A = "a" * 64
@@ -105,7 +106,8 @@ class MergeTest(OpsCase):
         self.assertEqual("two\n", (self.project / "edit").read_text())
         mode = os.stat(self.project / "sub" / "new.sh").st_mode
         self.assertEqual(0, mode & 0o7000)
-        self.assertTrue(mode & stat.S_IXUSR)
+        if POSIX_MODES:
+            self.assertTrue(mode & stat.S_IXUSR)
         self.assertEqual("bye", (self.project / "gone").read_text())
         self.assertEqual("local/\n", (self.project / ".scoterignore").read_text())
         self.assertFalse((self.project / "etc").exists() or os.path.islink(self.project / "etc"))

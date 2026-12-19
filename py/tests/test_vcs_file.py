@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import vcs_file
+from surf_scoter_lib import fileutil
 
 from .log_capture import capture_log
 
@@ -69,7 +70,8 @@ class MainTest(unittest.TestCase):
         os.chmod(self.clone / "special", 0o4644)
         code, _, err = self.main("fetch", p, c, s, "clone")
         self.assertEqual(0, code, err)
-        self.assertIn("setuid", err)
+        if not fileutil.is_windows():
+            self.assertIn("setuid", err)
         code, out, _ = self.main("changed-files", p, s, "clone")
         self.assertEqual("modified", json.loads(out)["files"]["f"]["change"])
         self.assertIn("+two", self.main("show", p, s, "clone")[1])

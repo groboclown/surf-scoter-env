@@ -7,7 +7,7 @@ from surf_scoter_lib.file_vcs import manifest, ops, walk
 from surf_scoter_lib.vcs_files import CHANGES_SCHEMA
 
 from ...log_capture import capture_log
-from .helper import TmpCase
+from .helper import POSIX_MODES, TmpCase
 
 DENYLIST = [".git", ".env*", "*.pem"]
 
@@ -50,12 +50,13 @@ class CloneTest(OpsCase):
         os.symlink("/etc/passwd", self.project / "abs")
         record = ops.clone(self.project, self.clone_dir, self.opts())
         found = sorted(
-            os.path.relpath(os.path.join(d, n), self.clone_dir)
+            os.path.relpath(os.path.join(d, n), self.clone_dir).replace(os.sep, "/")
             for d, dirs, names in os.walk(self.clone_dir) for n in names + [x for x in dirs if os.path.islink(os.path.join(d, x))]
         )
         self.assertEqual([".scoterignore", "inside", "run.sh", "src/main.c"], found)
         self.assertEqual("src/main.c", os.readlink(self.clone_dir / "inside"))
-        self.assertEqual(0o755, os.stat(self.clone_dir / "run.sh").st_mode & 0o7777)
+        if POSIX_MODES:
+            self.assertEqual(0o755, os.stat(self.clone_dir / "run.sh").st_mode & 0o7777)
         self.assertEqual(1, os.stat(self.clone_dir / "src" / "main.c").st_nlink)
         self.assertIn("leads out", record.skipped["src/out"])
         self.assertIn("leads out", record.skipped["abs"])
@@ -122,21 +123,25 @@ class FetchTest(OpsCase):
         self.write(self.clone_dir / ".env", "THEIRS=1")
         self.write(self.tmp / "secret", "TOP SECRET")
         os.symlink(self.tmp / "secret", self.clone_dir / "link")
-        os.mkfifo(self.clone_dir / "pipe")
+        self.has_pipe = hasattr(os, "mkfifo")
+        if self.has_pipe:
+            os.mkfifo(self.clone_dir / "pipe")
 
     def test_fetch(self) -> None:
         """The clone's files go into the store as data; a symlink's target is never read."""
         store = self.store()
         found, record, special = ops.fetch(self.clone_dir, store, "clone", self.opts())
         self.assertEqual({"edit", "link", "new", "same"}, set(found.files))
-        self.assertEqual(["new"], special)
-        self.assertIn("pipe", record.skipped)
+        self.assertEqual(["new"] if POSIX_MODES else [], special)
+        if self.has_pipe:
+            self.assertIn("pipe", record.skipped)
         self.assertEqual(found, store.load_fetched("clone"))
         for name in os.listdir(self.state / "blobs"):
             self.assertNotIn(b"TOP SECRET", (self.state / "blobs" / name).read_bytes())
         with capture_log() as (_, err):
             ops.report_skipped(record, "the clone")
-        self.assertIn("pipe", err.getvalue())
+        if self.has_pipe:
+            self.assertIn("pipe", err.getvalue())
         self.assertNotIn(".env", err.getvalue())
 
     def test_changed_files(self) -> None:
@@ -149,7 +154,7 @@ class FetchTest(OpsCase):
             "edit": {"change": "modified", "kind": "file", "was": "file"},
             "gone": {"change": "deleted", "kind": None, "was": "file"},
             "link": {"change": "added", "kind": "symlink", "was": None},
-            "new": {"change": "added", "kind": "executable", "was": None},
+            "new": {"change": "added", "kind": "executable" if POSIX_MODES else "file", "was": None},
         }, report["files"])
         self.assertEqual(64, len(str(report["base"])))
 
