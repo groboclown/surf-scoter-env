@@ -106,47 +106,13 @@ The copy finds itself as the distribution directory, so it doesn't need `--distr
 Don't point a `scoter: paths: distribution-dir` setting at the checkout either: the tools refuse a `distribution-dir` from the setup files that's inside the project's repository.
 
 
+## Pull Requests
+
+* All Pull Requests (PRs) should go against the project's `main` branch.
+* Include changes inside the file `pending-changes/CHANGE_ID.md`.  This allows for easier merging into the `CHANGELOG.md` at release time.
+
+
+
 ## Releasing
 
-New releases must pass these gates:
-
-* Update dependencies
-    * Python [`dev-requirements.txt`](py/dev-requirements.txt)
-    * Rust cargo files
-      * [`rust/container`](rust/container)
-      * [`rust/host`](rust/host)
-      * [`containers/network-gateway-envoy/secrets`](containers/network-gateway-envoy/secrets/).
-      * [host cross image](rust/host/Cross.toml).
-    * [seekrit-dev `SEEKRIT_COMMIT`](containers/network-gateway-seekrit/Dockerfile) + [patches](containers/network-gateway-seekrit/patches/).
-    * Container base images.
-        * [dev-env](containers/dev-env/Dockerfile)
-        * [firewall-router](containers/firewall-router/Dockerfile)
-        * [network-gateway-envoy](containers/network-gateway-envoy/Dockerfile)
-        * [network-gateway-seekrit](containers/network-gateway-seekrit/Dockerfile)
-        * [network-gateway-squid](containers/network-gateway-squid/Dockerfile)
-    * [cdxgen version](Makefile)
-* Major and minor versions:
-    * ***NO OPEN SECURITY ISSUES.*** Because of the sensitivity of this project, releases must not have open security issues.
-    * Review [`SECURITY.md`](SECURITY.md) for supported versions.
-* Patch versions:
-    * Open security issues are fine, if the patch covers at least one security issue.  This allows incremental fixes for security issues as they close, rather than waiting for all fixes to come in.
-* Bump version numbers:
-    * [host + generator](rust/host/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
-    * [client + broker](rust/container/Cargo.toml) (`workspace.package`).  Requires running `cargo update` in that directory.
-    * [comm library](rust/container/comm/Cargo.toml) (`package`)
-    * [envoy filter plugin](containers/network-gateway-envoy/secrets/filter/Cargo.toml)
-    * [envoy inject plugin](containers/network-gateway-envoy/secrets/inject/Cargo.toml)
-    * [Python sources](py/pyproject.toml)
-    * [`version.txt`](version.txt)
-    * TODO scoter.py when it supports the version argument.
-* `SCOTER_COMMIT` in [`containers/dev-env/Dockerfile`](containers/dev-env/Dockerfile) names a commit with the release's `rust/container`, and `make dev-env-pin-check` is quiet.
-* Changelog updated.
-* Changes merged into the `main` branch.
-* **All builds pass.** All builds pass.  Includes lint and tests.
-
-Then, to release:
-
-1. Create and push into Github a tag off of the `main` branch in the format `vMAJOR.MINOR.PATCH`, with the version number matching the contents of the [`version.txt`](version.txt) file.
-2. Run the `release` workflow off the newly minted tag.  This will construct a draft release for review.
-3. Have stake-holder signoff on the release.
-4. Mark the release as ready.
+New releases must follow the process documented in the [release checklist](pending-changes/release-TEMPLATE.md).

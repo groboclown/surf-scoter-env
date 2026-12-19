@@ -3,7 +3,7 @@
 These pages list the places where Surf Scoter could be weak.  They're written for two readers:
 
 * **Contributors**, who should treat changes to the code a vector names as security-sensitive, and get them reviewed with that vector in mind.
-* **The red team**, who can use each vector as a starting point.  Findings go in [Red Team Events](red-team.md), citing the vector's ID.
+* **The red team**, who can use each vector as a starting point.
 
 Each area has its own page:
 
