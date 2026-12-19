@@ -18,76 +18,19 @@ The clone is the running environment's (the project's only one, or
 import contextlib
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from pathlib import Path
 
 from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
     gen_parser,
-    generator,
     log,
-    run_config,
     vcs_clone,
 )
-from surf_scoter_lib.active_env import ActiveEnvironmentSet
 from surf_scoter_lib.err import SurfScoterErr
 from surf_scoter_lib.pull import workdir
-from surf_scoter_lib.running_env import choose_environment
-
-# Stages the configuration in use into an empty, private directory: its SUC,
-# and what it is; None when the project has none (`run_config.stage_in_use`).
-Stage = Callable[[UserConfig, Path], tuple[UserConfig, str] | None]
-
-
-def _stage(config: UserConfig, dest: Path) -> tuple[UserConfig, str] | None:
-    return run_config.stage_in_use(config, dest, generate=generator.run)
-
-
-@dataclass(frozen=True)
-class Source:
-    """The clone to fetch from, and the configuration that runs the VCS for it."""
-
-    config: UserConfig
-    project_clone_dir: str
-    project_dir: str
-
-
-def find_source(config: UserConfig, host: str | None, stage: Stage, tmp: Callable[[], Path]) -> Source | None:
-    """The running environment's clone, or else the configuration in use's; None, having said why.
-
-    `tmp` gives an empty, private directory to stage the configuration in,
-    only when there's no environment.
-    """
-    envs = ActiveEnvironmentSet.read(config.require_path("scoter", "running-envs"))
-    found = config.found_project()
-    project = None if found is None or found.found_by == "start" else found.project_dir
-    if host is None and project is not None and not envs.environs_for_project(str(project)):
-        return _staged_source(config, str(project), stage, tmp)
-    env = choose_environment(config, envs, host)
-    if env is None:
-        return None
-    if not env.suc or not env.project_clone_dir:
-        log.error(
-            f"{env.host} is still being built by `scoter run`; fetch once it's running.",
-        )
-        return None
-    # The configuration it ran with, so the clone and the VCS are the run's (FILE-11).
-    return Source(UserConfig(env.suc), env.project_clone_dir, env.project_dir)
-
-
-def _staged_source(config: UserConfig, project: str, stage: Stage, tmp: Callable[[], Path]) -> Source | None:
-    staged = stage(config, tmp())
-    if staged is None:
-        log.error(
-            "No environment is running for this project, and it has no configuration to find "
-            "its clone by: there's nothing to fetch.",
-        )
-        return None
-    staged_config, _ = staged
-    clone = staged_config.require_path("project-state", "project-clone-dir")
-    return Source(staged_config, str(clone), project)
+from surf_scoter_lib.vcs_source import Stage, find_source, stage_in_use
 
 
 def run_fetch(
@@ -97,17 +40,18 @@ def run_fetch(
     host: str | None = None,
     vcs: str | None = None,
     show: bool = False,
-    stage: Stage = _stage,
+    stage: Stage = stage_in_use,
 ) -> int:
-    """Fetch `branches` (every branch, when empty) from the clone, and show them if asked."""
+    """Fetch `branches` from the clone, and show them if asked.
+
+    With no branches, it's every branch, or for a VCS without branches (the
+    file VCS), its `values: default-branch`.
+    """
     for branch in branches:
         problem = vcs_clone.branch_name_problem(branch)
         if problem:
             log.error(f"Can't fetch {branch!a}: {problem}.")
             return 1
-    if show and not branches:
-        log.error("--show needs the branches to show.")
-        return 1
     with contextlib.ExitStack() as stack:
 
         def tmp() -> Path:
@@ -128,8 +72,14 @@ def run_fetch(
             if not clone.is_dir():
                 log.error(f"There's no project clone at {clone}: `scoter run` makes it.")
                 return 1
+            default = vcs_clone.default_branch(source.config, section)
         except (OSError, SurfScoterErr) as err:
             log.error("Can't fetch", err=err)
+            return 1
+        if not branches and default:
+            branches = [default]
+        if show and not branches:
+            log.error("--show needs the branches to show.")
             return 1
         for branch in branches or [None]:
             if not vcs_clone.fetch_changes(

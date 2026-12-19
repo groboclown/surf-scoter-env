@@ -187,6 +187,18 @@ fetch-cmdlet:
             Only committed work comes back.  `--show` shows what each branch
             would bring; then merge it yourself (`git merge scoter/BRANCH`).
 
+merge-cmdlet:
+    values:
+        sub-command: merge
+        description: Merge what `fetch` brought back into your project (`scoter merge`).
+        help: |
+            Usage: merge [BRANCH] [--tool NAME] [--delete] [--dry-run] [--no-commit]
+                   merge [BRANCH] --continue | --abort
+            For the file VCS: merge the fetched snapshot into your project, in
+            stages (setup, a merge tool, commit), printing the plan first.  For
+            Git: `git merge --no-commit --no-ff scoter/BRANCH`.  Never the live
+            clone: fetch first.
+
 # The same, for a project that uses Git: they refuse any other VCS.  (`put`,
 # not `push`, so `git push` into the clone never looks like the thing to do.)
 git-put-cmdlet:
@@ -212,6 +224,18 @@ git-fetch-cmdlet:
         help: |
             Usage: git-fetch [BRANCH ...] [--host HOST] [--show]
             As `fetch`, for a Git project only.
+
+git-merge-cmdlet:
+    runs:
+        args:
+            - --vcs
+            - git
+    values:
+        sub-command: merge
+        description: Merge a fetched Git branch, without committing (`scoter merge --vcs git`).
+        help: |
+            Usage: git-merge BRANCH [--host HOST]
+            As `merge`, for a Git project only: `git merge --no-commit --no-ff scoter/BRANCH`.
 
 docker:
     programs:
@@ -358,6 +382,9 @@ project-state:
         # The clone is the directory itself, mounted at the dev container's
         # `mounts: project-clone`.  Nothing the container can write is above it.
         project-clone-dir: ${project-state-dir}/project-clone
+        # The file VCS's private state: what `scoter fetch` copied from the clone,
+        # and merges in progress.  Never mounted.
+        vcs-state-dir: ${project-state-dir}/vcs
         # Your secret store for the project (TOML; see docs/system-config-file.md):
         # the values of the secrets its egress rules name (`secrets: [NAME]`), or
         # a seekrit.dev token that gives them.
@@ -546,20 +573,189 @@ git-vcs:
             - GIT_*
 
 
-# Default for no vcs - stored as simple files.
-# TODO create a "file vcs" python script in the install directory to handle these mechanisms.
-#      That should help make this safer.  Also, it will make cross platform (e.g. Windows)
-#      support easier.  It also leads to allowing an ignore-file.  See ticket #23.
+# The 'file' VCS: a project without version control, cloned, fetched and
+# merged as plain files by the distribution's `vcs_file.py` (FILE-3 in
+# docs/security/files-attack-vectors.md).
+#
+# SECURITY: like Git's, nothing here runs a program in the clone, or follows
+# a symlink out of it; the clone is read as data.
+#   * `local-clone` copies your project into a new clone, leaving out the
+#     denylist (`clone-exclude`), what the project's ignore file names
+#     (`ignore-file`), the tools' own state, and symlinks that lead out of
+#     the project.  Nothing is linked between the two.
+#   * `fetch-changes-into` copies the clone's files, as data, into the
+#     private state directory (`project-state: paths: vcs-state-dir`) as a
+#     label's snapshot (`{x:branch}`; `values: default-branch` when none is
+#     named).  `changed-files` and `show-fetch-changes` report on it.
+#   * `scoter merge` merges a fetched snapshot (never the live clone) in three
+#     stages, which share a private workspace:
+#       merge-setup        plans each path that differs, and fills the workspace's
+#                          current/ (yours), incoming/ (the snapshot's) and
+#                          result/ (starts as current/)
+#       merge-tool-NAME    makes result/ what your project should become;
+#                          `values: merge-tool`, or `scoter merge --tool NAME`
+#       merge-commit       writes your project from result/, only the planned
+#                          paths, keeping what it replaces; the only stage that
+#                          writes your project
+#     A merge tool is run with the workspace as its working directory, and
+#     given `{x:workspace}`, `{x:plan}`, `{x:current}`, `{x:incoming}`,
+#     `{x:result}` and `{x:base}` (empty for this two-way merge).  It sees
+#     what the container wrote: don't open incoming/ in an IDE that acts on
+#     a folder's settings (FILE-4).
+#   * The merge never makes or changes a symlink, never writes the ignore file
+#     or what the exclusions leave out, deletes only with `--delete`, and
+#     carries only a file's contents and executable bit: never the setuid,
+#     setgid or sticky bit, and there's no setting for it.
 file-vcs:
-    programs:
-        cp: cp
-        diff: diff
     runs:
-        local-clone: ${cp} -R ${scoter:project-dir} ${project-state:project-clone-dir}
-        show-fetch-changes: ${diff} -R ${project-state:project-clone-dir} ${scoter:project-dir}
-        merge-changes: ${cp} -R ${project-state:project-clone-dir} ${scoter:project-dir}
+        local-clone:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - clone
+            - ${scoter:project-dir}
+            - '{x:project-clone-dir}'
+            - ${project-state:vcs-state-dir}
+            - ${handler-options}
+        fetch-changes-into:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - fetch
+            - ${scoter:project-dir}
+            - '{x:project-clone-dir}'
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+            - ${handler-options}
+        changed-files:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - changed-files
+            - '{x:root}'
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+            - ${handler-options}
+        show-fetch-changes:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - show
+            - ${scoter:project-dir}
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+            - ${handler-options}
+        merge-setup:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - merge-setup
+            - '{x:root}'
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+            - ${handler-options}
+        merge-commit:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - merge-commit
+            - '{x:root}'
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+            - ${handler-options}
+        merge-abort:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - merge-abort
+            - ${project-state:vcs-state-dir}
+            - '{x:branch}'
+        # The merge tools.  `two-way` takes every incoming change; `interactive`
+        # asks about each, in a terminal.  `scoter merge --tool none` runs no
+        # tool, and stops before the commit, for you to edit result/ by hand.
+        merge-tool-two-way:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - tool-two-way
+            - '{x:workspace}'
+        merge-tool-interactive:
+            - ${python:script}
+            - ${scoter:distribution-bin-dir}/vcs_file.py
+            - tool-interactive
+            - '{x:workspace}'
+        # Your own, in your setup file; for example, Meld's directory comparison,
+        # copying what you want from incoming/ into result/:
+        #   merge-tool-meld: [meld, '{x:result}', '{x:incoming}']
     values:
-        ignore-file: ""
+        # The project's ignore file, at its top: a subset of `.gitignore`
+        # (see docs/security/files.md).  It can only leave more out.
+        ignore-file: .scoterignore
+        # The label a fetch and a merge use when no branch is named.
+        default-branch: clone
+        # The merge tool `scoter merge` runs: `runs: merge-tool-NAME`, or `none`.
+        merge-tool: two-way
+        # The largest file read, the most in all, and the most files.  A larger
+        # file is skipped (and said so); more in all stops the clone or fetch.
+        max-file-bytes: '67108864'
+        max-total-bytes: '1073741824'
+        max-files: '200000'
+        fetched-hint: >-
+            For the file VCS: `scoter fetch --show {x:branch}` shows the changes,
+            and `scoter merge {x:branch}` merges them (`--dry-run` first to see
+            the plan).
+        pushed-hint: >-
+            The file VCS can't give a running clone your newer files: run with
+            `--clean-project-clone` for a fresh clone, once you've fetched and
+            merged its work.
+        bundled-hint: >-
+            The file VCS can't give a running clone your newer files.
+    value-lists:
+        # Never copied into the clone, fetched back, or merged into your project,
+        # whatever the project's ignore file says.  The patterns are those of
+        # `verification: value-lists: fetch-review-paths`: one without a `/`
+        # matches any part of a path; case is ignored.  Guarded against
+        # removals: adding entries only strengthens it.
+        clone-exclude:
+            # Version control directories: their files run programs.
+            - .git
+            - .hg
+            - .svn
+            - .bzr
+            - _darcs
+            - .jj
+            - CVS
+            # Secrets.
+            - .env
+            - .env.*
+            - .envrc
+            - "*.pem"
+            - "*.key"
+            - "*.p12"
+            - "*.pfx"
+            - "*.keystore"
+            - "*.jks"
+            - id_rsa*
+            - id_dsa*
+            - id_ecdsa*
+            - id_ed25519*
+            - .ssh
+            - .aws
+            - .gnupg
+            - .netrc
+            - .npmrc
+            - .pypirc
+            - .docker
+            - .kube
+        # What every `vcs_file.py` command is given: the ignore file, the limits,
+        # the tools' own state (never copied, even inside the project), and the
+        # denylist, which ends at `--`.
+        handler-options:
+            - --ignore-file
+            - ${ignore-file}
+            - --max-file-bytes
+            - ${max-file-bytes}
+            - --max-total-bytes
+            - ${max-total-bytes}
+            - --max-files
+            - ${max-files}
+            - --own
+            - ${project-state:project-state-dir}
+            - --exclude
+            - ${clone-exclude}
+            - "--"
 
 
 # Information for dealing with developer environments.
@@ -1090,6 +1286,7 @@ verification:
             - .gitattributes
             - .gitmodules
             - .hgrc
+            - .scoterignore
             # Editor, shell and dev container settings.
             - .vscode
             - .idea
@@ -1251,6 +1448,18 @@ verification:
             # `scoter fetch BRANCH` lists the files a branch changes through
             # this, to point out the riskier ones (FILE-5).
             - git-vcs:runs:changed-files
+            # The file VCS reads the clone as data, and only its commit stage
+            # writes your project (FILE-3).  The merge tools aren't guarded: they
+            # only write the merge's private workspace.
+            - file-vcs:runs:local-clone
+            - file-vcs:runs:fetch-changes-into
+            - file-vcs:runs:changed-files
+            - file-vcs:runs:show-fetch-changes
+            - file-vcs:runs:merge-setup
+            - file-vcs:runs:merge-commit
+            - file-vcs:values:ignore-file
+            - file-vcs:values:merge-tool
+            - file-vcs:value-lists:handler-options
             # The pull's reviewer shows the project's files; only you choose it (VER-26).
             - pull:runs:reviewer
             # Where an unlocked configuration runs from (VER-37), and the
@@ -1302,6 +1511,7 @@ verification:
         # only when it leaves out one of the default's entries.
         guarded-removals:
             - git-vcs:value-lists:drop-env
+            - file-vcs:value-lists:clone-exclude
             - verification:value-lists:fetch-review-paths
             - verification:value-lists:egress-refused-wildcards
             - verification:path-lists:public-suffix-lists
