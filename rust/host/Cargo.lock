@@ -60,7 +60,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "gen-scoter-uc"
-version = "0.10.0"
+version = "0.11.0-dev"
 dependencies = [
  "scoter-config",
  "serde_json",
@@ -141,11 +141,11 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "scoter-comm"
-version = "0.10.0"
+version = "0.11.0-dev"
 
 [[package]]
 name = "scoter-config"
-version = "0.10.0"
+version = "0.11.0-dev"
 dependencies = [
  "libc",
  "serde",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "scoter-host"
-version = "0.10.0"
+version = "0.11.0-dev"
 dependencies = [
  "libc",
  "scoter-comm",
