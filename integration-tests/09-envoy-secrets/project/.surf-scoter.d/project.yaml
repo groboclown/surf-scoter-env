@@ -6,4 +6,4 @@ container:
 vcs: git
 egress:
   - {host: pypi.org, protocol: tls}
-  - {host: api.github.com, protocol: https, methods: [GET], secrets: [GITHUB_TOKEN]}
+  - {host: registry.npmjs.org, protocol: https, methods: [GET], secrets: [NPM_TOKEN]}

@@ -6,4 +6,4 @@ container:
 vcs: git
 egress:
   - {host: registry.npmjs.org, protocol: https, methods: [GET]}
-  - {host: '*.github.com', protocol: tls}
+  - {host: '*.pythonhosted.org', protocol: tls}

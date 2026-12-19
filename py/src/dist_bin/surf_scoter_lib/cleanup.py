@@ -11,7 +11,8 @@ what nothing else removes:
   pull's working directory older than a day, and the `exempt-*`
   directories older versions left;
 * gone projects: the verified store's projects whose directory is gone,
-  whose configurations are removed;
+  whose configurations are removed (one with an unlocked copy only when
+  that copy is thrown away too, as `scoter lock` can't run for it);
 * retired configurations: those removed or replaced while a run used them,
   once nothing runs them (VER-40);
 * the store's leftovers: directories nothing names, the files acceptances
@@ -26,8 +27,16 @@ what nothing else removes:
 
 Each `find_*` only reads; each `remove_*` looks again under the lock that
 guards what it removes, and removes only what's still as it was found.
+
+Each run leaves a marker in its project state directory (`project.json`)
+naming the project's directory, as the directory's name (its project id)
+can't be turned back into it.  `project_dirs` reads them, with the store's
+index, so the listing can say whose state and persistent store each is,
+and whether that project's directory is gone.  The markers only label:
+nothing is removed, or kept, for what they say.
 """
 import datetime
+import json
 import os
 import stat
 from collections.abc import Collection, Iterable
@@ -55,6 +64,12 @@ PULL_KINDS = ("work", "records")
 # A run stages the configuration in use here, under the state directory, for
 # as long as it runs: one no running environment reads from is left over.
 STAGED_PREFIX = "staged-"
+# The marker a run leaves in its project state directory, naming the project.
+PROJECT_MARKER = "project.json"
+PROJECT_MARKER_SCHEMA = "surf-scoter-project-state-1"
+MAX_PROJECT_MARKER_BYTES = 64 * 1024
+# The default persistent store volume is `${persistent-store-prefix}${scoter:project-id}-store`.
+PERSISTENT_STORE_SUFFIX = "-store"
 
 
 def process_alive(pid: int) -> bool | None:
@@ -233,14 +248,24 @@ def find_gone_projects(verified_store: store.VerifiedStore) -> list[remove.Envir
     return [env for env in remove.environments(verified_store) if not os.path.isdir(env.project_dir)]
 
 
-def remove_gone_project(env: remove.Environment, running: Collection[str]) -> list[str]:
-    """Remove every configuration of a project whose directory is still gone; the ids removed.
+def has_unlocked(env: remove.Environment) -> bool:
+    """Whether the project has an unlocked copy, which its configurations can't go without."""
+    link = env.link()
+    return link is not None and link.unlocked is not None
 
-    One a running environment uses waits for it to stop (VER-40).
+
+def remove_gone_project(
+    env: remove.Environment, running: Collection[str], *, discard_unlocked: bool = False,
+) -> remove.Removed:
+    """Remove every configuration of a project whose directory is still gone; what was removed.
+
+    One a running environment uses waits for it to stop (VER-40).  An
+    unlocked copy is refused, unless `discard_unlocked`: then it's forgotten,
+    and its directory is for the caller to remove (`unlocked.discard`).
     """
     if os.path.isdir(env.project_dir):
-        return []
-    return remove.remove(env, [], running, everything=True)
+        return remove.Removed()
+    return remove.remove(env, [], running, everything=True, discard_unlocked=discard_unlocked)
 
 
 def remove_retired(verified_store: store.VerifiedStore, running: Collection[str]) -> int:
@@ -312,6 +337,55 @@ def remove_store_leftovers(verified_store: store.VerifiedStore) -> StoreLeftover
 def project_state_root(config: UserConfig) -> Path:
     """Where the projects' state directories are, by default: `${scoter:state-dir}/projects`."""
     return config.require_path("scoter", "state-dir") / PROJECTS_DIR
+
+
+def write_project_marker(state_dir: Path, project_dir: str, project_id: str) -> Path:
+    """Name the project in its state directory `state_dir`, replacing any marker there."""
+    data = {"schema": PROJECT_MARKER_SCHEMA, "project-dir": project_dir, "project-id": project_id}
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    return fileutil.write_private(state_dir, [PROJECT_MARKER], text.encode("utf-8"))
+
+
+def read_project_marker(state_dir: Path) -> str | None:
+    """The project directory the marker in `state_dir` names; None without one that reads.
+
+    A marker for another project id than the directory's name (a copied
+    directory, say) is ignored.
+    """
+    path = state_dir / PROJECT_MARKER
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with open(path, "rb") as file:
+            raw = file.read(MAX_PROJECT_MARKER_BYTES + 1)
+        if len(raw) > MAX_PROJECT_MARKER_BYTES:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != PROJECT_MARKER_SCHEMA:
+        return None
+    project_dir = data.get("project-dir")
+    if data.get("project-id") != state_dir.name or not isinstance(project_dir, str) or not project_dir:
+        return None
+    return project_dir
+
+
+def project_dirs(config: UserConfig, verified_store: store.VerifiedStore | None) -> dict[str, str]:
+    """The projects' directories, by project id: from the store's index, and the project state's markers.
+
+    Only for labels: it's what the markers say, not checked.
+    """
+    found: dict[str, str] = {}
+    if verified_store is not None:
+        found.update({env_id: project_dir for project_dir, env_id in verified_store.index().items()})
+    root = project_state_root(config)
+    if root.is_dir() and not root.is_symlink():
+        for name in sorted(os.listdir(root)):
+            marked = read_project_marker(root / name)
+            if marked is not None:
+                found[name] = marked
+    return found
 
 
 def _in_use(envs: Iterable[EnvironmentDesc]) -> tuple[list[Path], set[str]]:
@@ -391,6 +465,13 @@ def stores_in_use(envs: Iterable[EnvironmentDesc]) -> set[str]:
 
 def _starting_ids(envs: Iterable[EnvironmentDesc]) -> set[str]:
     return {store.environment_id(_real(env.project_dir)) for env in envs if env.project_dir}
+
+
+def persistent_store_project_id(prefix: str, name: str) -> str | None:
+    """The project id in a volume named as the default names it (`PREFIX` `ID` `-store`); None otherwise."""
+    if not name.startswith(prefix) or not name.endswith(PERSISTENT_STORE_SUFFIX):
+        return None
+    return name[len(prefix):-len(PERSISTENT_STORE_SUFFIX)] or None
 
 
 def find_persistent_stores(config: UserConfig, keep: Iterable[EnvironmentDesc]) -> list[str]:

@@ -166,8 +166,7 @@ def _dispose(root: Path, keep: Path | None, say: Callable[[str], None]) -> None:
         except OSError as err:
             say(f"Couldn't move {root} to {keep} ({review.clean(str(err))}); it's still there, unused.")
         return
-    if not fileutil.rm(root) and os.path.lexists(root):
-        say(f"Couldn't remove all of {root}; it's unused, and `scoter unlock` refuses until it's gone.")
+    unlocked.remove_copy(root, say)
 
 
 def lock(

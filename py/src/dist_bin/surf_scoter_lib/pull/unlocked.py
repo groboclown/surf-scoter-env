@@ -14,9 +14,10 @@ write, checked on every use.
 """
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
-from .. import fileutil, host_file, jdata, settings_file
+from .. import fileutil, host_file, jdata, log, review, settings_file
 from ..err import SurfScoterErr
 from ..user_config import FoundProject, UserConfig
 from ..verified import snapshot
@@ -58,8 +59,12 @@ def check_location(
 ) -> None:
     """Refuse `path` inside (or holding) one of the forbidden places, or `also`'s."""
     found = found if found is not None else config.found_project()
-    real = Path(os.path.realpath(path))
     places = {**forbidden_locations(config, found), **{k: Path(os.path.realpath(v)) for k, v in (also or {}).items()}}
+    _refuse_inside(path, what, places)
+
+
+def _refuse_inside(path: Path, what: str, places: dict[str, Path]) -> None:
+    real = Path(os.path.realpath(path))
     for name, place in places.items():
         if real == place or real.is_relative_to(place):
             raise UnlockedErr(
@@ -101,3 +106,45 @@ def read(
 def holds_files(directory: Path) -> bool:
     """Whether the directory is there, and isn't empty."""
     return directory.is_dir() and bool(os.listdir(directory))
+
+
+def remove_copy(directory: Path, say: Callable[[str], None] = log.warning) -> bool:
+    """Remove an unlocked copy no link names any more; whether it's gone.
+
+    A failure is said, never raised (VER-38): the store no longer uses it.
+    """
+    if not fileutil.rm(directory) and os.path.lexists(directory):
+        say(f"Couldn't remove all of {directory}; it's unused, and `scoter unlock` refuses until it's gone.")
+        return False
+    return True
+
+
+def discard(
+    config: UserConfig, env_id: str, project_dir: str, say: Callable[[str], None] = log.warning,
+) -> bool:
+    """Remove the unlocked copy of `env_id`, the project at `project_dir`, once its link no longer names it;
+    whether it's gone.
+
+    For `scoter remove --force` and `scoter cleanup --force`, which throw
+    the edits away.  They name a project, which needn't be the one they run
+    in, or be there at all: the setting is checked against that project,
+    the state directory and the store, not against where they run.  A
+    failure is said, never raised (VER-38).
+    """
+    base = config.optional_path("pull", "unlocked-dir")
+    if base is None:
+        say("Couldn't find the unlocked copy to remove it: the setup names no `pull: paths: unlocked-dir`.")
+        return False
+    places = {
+        name: Path(os.path.realpath(place)) for name, place in (
+            ("scoter:state-dir", config.optional_path("scoter", "state-dir")),
+            ("verification:store", config.optional_path("verification", "store")),
+            ("the project directory", project_dir),
+        ) if place is not None
+    }
+    try:
+        _refuse_inside(base, "`pull: paths: unlocked-dir`", places)
+    except UnlockedErr as err:
+        say(f"Couldn't find the unlocked copy to remove it: {review.clean(str(err))}")
+        return False
+    return remove_copy(base / env_id, say)

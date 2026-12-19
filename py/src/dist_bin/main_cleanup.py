@@ -14,13 +14,19 @@ configurations of projects whose directory is gone, and the verified
 store's leftovers.  With `--project-state`, the project state directories
 (each project's clone, settings and resources) no running environment uses;
 with `--persistent-stores`, the persistent store volumes none uses; with
-`--images`, the images it built that none uses.
+`--images`, the images it built that none uses; `--all` is all three.
+Those are listed with the project each is for, where that's known, and
+whether its directory is gone.
+A project whose directory is gone, but which has an unlocked copy, keeps
+its configurations unless `--force` throws the copy, and its edits, away:
+`scoter lock` can't run for it.
 The ssh config entries of environments that aren't running go as `ssh:
 values: config-cleanup` says: with `ask`, they're asked about on their own,
 even with `--force`.  See docs/cleaning-up.md.
 """
 import datetime
 import enum
+import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +46,7 @@ from surf_scoter_lib import (
 )
 from surf_scoter_lib.active_env import EnvironmentDesc
 from surf_scoter_lib.err import SurfScoterErr
+from surf_scoter_lib.pull import unlocked
 from surf_scoter_lib.verified import remove as config_remove
 from surf_scoter_lib.verified import store
 
@@ -57,6 +64,8 @@ class Extras(enum.Flag):
     PERSISTENT_STORES = enum.auto()
     # The images no running environment uses (`--images`).
     IMAGES = enum.auto()
+    # All of them (`--all`).
+    ALL = PROJECT_STATE | PERSISTENT_STORES | IMAGES
 
 
 class Confirm(enum.Enum):
@@ -66,7 +75,8 @@ class Confirm(enum.Enum):
     ASK = "ask"
     # Only list it (`--dry-run`).
     DRY_RUN = "dry-run"
-    # Remove it without asking (`--force`); the ssh entries are still asked about.
+    # Remove it without asking (`--force`), with the unlocked copies of
+    # projects whose directory is gone; the ssh entries are still asked about.
     FORCE = "force"
 
 
@@ -77,6 +87,15 @@ class Found:
     stale: list[EnvironmentDesc] = field(default_factory=list)
     state: list[Path] = field(default_factory=list)
     gone: list[config_remove.Environment] = field(default_factory=list)
+    # Projects whose directory is gone, kept for their unlocked copy (without `--force`).
+    gone_kept: list[config_remove.Environment] = field(default_factory=list)
+    # The gone projects with an unlocked copy, by environment id; with
+    # `discard_unlocked`, it's thrown away with their configurations.
+    unlocked: set[str] = field(default_factory=set)
+    discard_unlocked: bool = False
+    # Whose each project state directory and persistent store is (by its
+    # path or name): the project's directory, where it's known.
+    owners: dict[str, str] = field(default_factory=dict)
     leftovers: cleanup.StoreLeftovers = field(default_factory=cleanup.StoreLeftovers)
     project_state: list[Path] = field(default_factory=list)
     persistent_stores: list[str] = field(default_factory=list)
@@ -100,19 +119,43 @@ class Found:
         return self.others() or bool(self.ssh)
 
 
-def find(config: UserConfig, now: datetime.datetime, *, extras: Extras) -> Found:
-    """Everything there is to clean up; it's only read."""
+def find(
+    config: UserConfig, now: datetime.datetime, *, extras: Extras, discard_unlocked: bool = False,
+) -> Found:
+    """Everything there is to clean up; it's only read.
+
+    With `discard_unlocked`, a gone project's unlocked copy goes with its
+    configurations; without, that project is kept.
+    """
     runs = cleanup.find_runs(config)
-    found = Found(stale=runs.stale, state=cleanup.find_orphaned_state(config, now))
+    found = Found(
+        stale=runs.stale, state=cleanup.find_orphaned_state(config, now), discard_unlocked=discard_unlocked,
+    )
     found.verified_store = config_remove.open_store(config)
     if found.verified_store is not None:
-        found.gone = cleanup.find_gone_projects(found.verified_store)
+        for env in cleanup.find_gone_projects(found.verified_store):
+            if cleanup.has_unlocked(env):
+                found.unlocked.add(env.env_id)
+                if not discard_unlocked:
+                    found.gone_kept.append(env)
+                    continue
+            found.gone.append(env)
         found.leftovers = cleanup.find_store_leftovers(found.verified_store)
     # The stale runs go first, so what they used is free.
     if Extras.PROJECT_STATE in extras:
         found.project_state = cleanup.find_project_state(config, runs.running)
     if Extras.PERSISTENT_STORES in extras:
         found.persistent_stores = cleanup.find_persistent_stores(config, runs.running)
+    if found.project_state or found.persistent_stores:
+        dirs = cleanup.project_dirs(config, found.verified_store)
+        for path in found.project_state:
+            if path.name in dirs:
+                found.owners[str(path)] = dirs[path.name]
+        prefix = cleanup.persistent_store_prefix(config) if found.persistent_stores else ""
+        for name in found.persistent_stores:
+            project_id = cleanup.persistent_store_project_id(prefix, name)
+            if project_id is not None and project_id in dirs:
+                found.owners[name] = dirs[project_id]
     if Extras.IMAGES in extras:
         found.images = cleanup.find_images(config, runs.running)
     found.ssh_mode = ssh_hosts.cleanup_mode(config)
@@ -143,19 +186,35 @@ def show(found: Found, say: Callable[[str], None] = log.info) -> None:
     section("A run's files no environment uses", [
         f"{path}  ({cleanup.dir_size(path)} bytes)" for path in found.state
     ])
-    gone: list[str] = []
-    for env in found.gone:
+    def owner(item: str) -> str:
+        project_dir = found.owners.get(item)
+        if project_dir is None:
+            return ""
+        return f"  for {project_dir}" + ("" if os.path.isdir(project_dir) else "  (the directory is gone)")
+
+    def configurations(env: config_remove.Environment) -> str:
         count = len(env.configs())
-        gone.append(f"{env.project_dir}  ({count} configuration{'s' if count != 1 else ''})")
-    section("Configurations of projects whose directory is gone", gone)
+        return f"{env.project_dir}  ({count} configuration{'s' if count != 1 else ''})"
+
+    section("Configurations of projects whose directory is gone", [
+        configurations(env) + ("  (and its unlocked copy; its edits are lost)" if env.env_id in found.unlocked else "")
+        for env in found.gone
+    ])
+    section(
+        "Configurations of projects whose directory is gone, kept for their unlocked copy "
+        "(give --force to throw its edits away)",
+        [configurations(env) for env in found.gone_kept],
+    )
     section(
         f"The verified store's leftovers ({found.leftovers.size} bytes)" if found.leftovers else "",
         found.leftovers.describe(),
     )
     section("Project state no running environment uses (anything in its clone not fetched back is lost)", [
-        f"{path}  ({cleanup.dir_size(path)} bytes)" for path in found.project_state
+        f"{path}  ({cleanup.dir_size(path)} bytes){owner(str(path))}" for path in found.project_state
     ])
-    section("Persistent stores no running environment uses", found.persistent_stores)
+    section("Persistent stores no running environment uses", [
+        name + owner(name) for name in found.persistent_stores
+    ])
     section("Images no running environment uses", found.images)
     section(
         "SSH config entries for environments that aren't running"
@@ -197,8 +256,17 @@ def remove(config: UserConfig, found: Found, now: datetime.datetime) -> int:
     step("the run's files", lambda: _say_removed(cleanup.remove_orphaned_state(config, found.state, now)))
     for gone in found.gone:
         def remove_gone(env: config_remove.Environment = gone) -> None:
-            removed = cleanup.remove_gone_project(env, run_config.running_config_ids(config))
-            log.info(f"Removed {len(removed)} configuration{'s' if len(removed) != 1 else ''} of {env.project_dir}.")
+            nonlocal failed
+            removed = cleanup.remove_gone_project(
+                env, run_config.running_config_ids(config), discard_unlocked=found.discard_unlocked,
+            )
+            count = len(removed.ids)
+            log.info(f"Removed {count} configuration{'s' if count != 1 else ''} of {env.project_dir}.")
+            if removed.unlocked_discarded:
+                if unlocked.discard(config, env.env_id, env.project_dir):
+                    log.info(f"Threw away the unlocked copy of {env.project_dir}.")
+                else:
+                    failed = True
         step(gone.project_dir, remove_gone)
     if found.verified_store is not None:
         verified_store = found.verified_store
@@ -271,7 +339,7 @@ def run_cleanup(
     """
     now = datetime.datetime.now(datetime.UTC)
     try:
-        found = find(config, now, extras=extras)
+        found = find(config, now, extras=extras, discard_unlocked=confirm == Confirm.FORCE)
     except (OSError, SurfScoterErr) as err:
         log.error("Couldn't look for what to clean up", err=err, describe=review.clean_err)
         return 1
@@ -317,6 +385,8 @@ def main(argv: Sequence[str]) -> int:
         "directory is gone, configurations removed or replaced while a run used them, and "
         "the verified store's leftovers.  Safe to run at any time: your setup, your ssh key, "
         "and anything a running environment or a project still there uses are kept.  "
+        "A project whose directory is gone keeps its configurations while it has an unlocked "
+        "copy, unless --force throws the copy away.  "
         "`scoter user-cleanup` is the one that undoes `scoter user-setup`."
     ))
     if not config:
@@ -342,15 +412,25 @@ def main(argv: Sequence[str]) -> int:
         action="store_true",
         help="Also remove the images Surf Scoter built that no running environment uses.",
     )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="everything",
+        help="All of the above: the same as --project-state --persistent-stores --images.",
+    )
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument(
         "--dry-run", action="store_true", dest="dry_run", help="Only list what would be removed.",
     )
     choice.add_argument(
-        "--force", action="store_true", help="Remove what's found without asking.",
+        "--force", action="store_true",
+        help=(
+            "Remove what's found without asking; and throw away the unlocked copies of projects "
+            "whose directory is gone, with their edits, so their configurations go too."
+        ),
     )
     args = parser.parse_args(argv)
-    extras = Extras.NONE
+    extras = Extras.ALL if args.everything else Extras.NONE
     if args.project_state:
         extras |= Extras.PROJECT_STATE
     if args.persistent_stores:
