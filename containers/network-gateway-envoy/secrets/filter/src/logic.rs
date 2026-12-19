@@ -5,8 +5,10 @@
 
 use std::collections::BTreeMap;
 
-/// What a placeholder looks like: `{{seekrit:NAME}}`, as the seekrit gateway
-/// writes it, so a dev container works with either gateway.
+/// What a placeholder looks like: `{{seekrit:NAME}}`.  The `seekrit:` prefix
+/// is kept for compatibility with the former seekrit gateway, and with dev
+/// containers and tools already set up for it; it's only a fixed string, with
+/// no tie to seekrit.dev.
 pub const PREFIX: &str = "{{seekrit:";
 pub const SUFFIX: &str = "}}";
 
@@ -19,7 +21,7 @@ pub const MAX_SECRETS: usize = 256;
 /// The largest delivery the inject listener reads.
 pub const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 /// Values shorter than this are not scrubbed from responses: too likely to
-/// match by chance (as the seekrit gateway).
+/// match by chance.
 pub const MIN_SCRUB_BYTES: usize = 8;
 
 /// The secrets, by name.

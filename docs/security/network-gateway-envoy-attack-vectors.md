@@ -1,10 +1,21 @@
 # Envoy Gateway Attack Vectors
 
-The weak points of the Envoy network gateway ([`containers/network-gateway-envoy`](../../containers/network-gateway-envoy/)), measured against the [network's required properties](network.md#required-properties).  The weak points every gateway shares are on the [network attack vectors](network-attack-vectors.md) page; the other gateways' are on the [Squid gateway](network-gateway-squid-attack-vectors.md) and [seekrit gateway](network-gateway-seekrit-attack-vectors.md) pages.  See the [attack vector overview](attack-vectors.md) for how to read the severity and status labels.
+The weak points of the Envoy network gateway ([`containers/network-gateway-envoy`](../../containers/network-gateway-envoy/)), measured against the [network's required properties](network.md#required-properties).  The weak points every gateway shares are on the [network attack vectors](network-attack-vectors.md) page; the default gateway's are on the [Squid gateway](network-gateway-squid-attack-vectors.md) page.  See the [attack vector overview](attack-vectors.md) for how to read the severity and status labels.
 
-Envoy passes `tls` rules through, as Squid does, seeing only each `CONNECT`'s host and port, on any port the gateway's firewall lets out.  For an `https` rule's host, it reads the traffic: it ends the TLS connection with a certificate for that host, made for the run and signed by the run's CA, which the dev container trusts, checks each request's host and method, and makes its own TLS connection to the host.  Unlike the seekrit gateway, it never holds the CA's key, only a certificate for each host it reads.  For an `https` rule with `secrets`, Surf Scoter's secrets filter, a Wasm module built into its image, fills `{{seekrit:NAME}}` placeholders in the request's header values with your secrets, which reach it after it starts, into its memory only.  It refuses `http` rules and `https` wildcards.
+Envoy passes `tls` rules through, as Squid does, seeing only each `CONNECT`'s host and port, on any port the gateway's firewall lets out.  For an `https` rule's host, it reads the traffic: it ends the TLS connection with a certificate for that host, made for the run and signed by the run's CA, which the dev container trusts, checks each request's host and method, and makes its own TLS connection to the host.  It never holds the CA's key, only a certificate for each host it reads.  For an `https` rule with `secrets`, Surf Scoter's secrets filter, a Wasm module built into its image, fills `{{seekrit:NAME}}` placeholders in the request's header values with your secrets, which reach it after it starts, into its memory only.  It refuses `http` rules and `https` wildcards.
 
 For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.io/docs/envoy/v1.36.12/configuration/http/http_filters/dynamic_forward_proxy_filter), which resolves the host a request names and connects to it.  Envoy's documentation warns that such a proxy is "subject to confused deputy attacks", and that "any address reachable from the proxy is potentially accessible by untrusted clients".  Most of this page is about keeping that deputy to the rules.
+
+**The placeholder's name.**  The placeholder is `{{seekrit:NAME}}` for compatibility: Surf Scoter once shipped a seekrit gateway (seekrit-proxy), which used that form, and the Envoy gateway kept it so dev containers, and tools set up for it, work unchanged.  The `seekrit:` prefix is only a fixed string the secrets filter matches; nothing here talks to seekrit-proxy or seekrit.dev.  The dev container makes one placeholder for each secret name the rules give ([`entrypoint.sh`](../../containers/dev-env/entrypoint.sh)), and holds nothing else.
+
+
+## Attacker goals
+
+Beyond the [network's](network-attack-vectors.md#attacker-goals), code in the dev container wants to:
+
+* **learn a secret's value**, to use it from anywhere, not just through the gateway;
+* **use a secret** against a host, or in a way, the rule didn't mean;
+* **intercept** TLS it wasn't given, with the run's CA or a read host's certificate.
 
 
 ## Attack surface
@@ -16,7 +27,7 @@ For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.i
 | Requests to read hosts: TLS, HTTP/1.1 and HTTP/2, `:authority`, methods, paths, headers, bodies | Code in the dev container | Each read host's internal listener and routes, in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
 | Responses from read hosts, and their certificates | The upstream servers | Envoy's upstream TLS, checked against the image's system CAs |
 | Placeholders in requests to read hosts (`{{seekrit:NAME}}`) | Code in the dev container | The secrets filter ([`secrets/filter`](../../containers/network-gateway-envoy/secrets/filter/)), on each read host's listener whose rules name secrets |
-| The secret values | Your secret store (`project-state: paths: secret-store`), its commands | [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py), with the store and delivery in [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py) (shared with the seekrit gateway), `docker: runs: exec-stdin`, `envoy-inject`, the inject listener |
+| The secret values | Your secret store (`project-state: paths: secret-store`), its commands | [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py), with the store and delivery in [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py) ([ENVOY-14](#envoy-14-the-secret-store-and-its-commands)), `docker: runs: exec-stdin`, `envoy-inject`, the inject listener |
 | The read hosts' certificates and keys | `network-gateway-mk-leaf`, with the run's CA | `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); the gateway's configuration file |
 | DNS answers for allowed names | Whoever runs those domains' DNS | [`egress.nft`](../../containers/firewall-router/egress.nft) only |
 | The run's CA | `scoter run` | [`gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py), [`frame.yaml`](../../dist-files/defaults/frame.yaml), `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py) |
@@ -41,6 +52,7 @@ For `tls` rules it uses Envoy's [dynamic forward proxy](https://www.envoyproxy.i
 | [ENVOY-11](#envoy-11-a-secret-used-through-the-host-its-rule-allows) | A secret used through the host its rule allows | High | By design |
 | [ENVOY-12](#envoy-12-secrets-echoed-back-in-responses) | Secrets echoed back in responses | Medium | Mitigated |
 | [ENVOY-13](#envoy-13-the-secrets-filter) | The secrets filter | Medium | Mitigated |
+| [ENVOY-14](#envoy-14-the-secret-store-and-its-commands) | The secret store and its commands | Medium | Mitigated |
 
 
 ## Vectors
@@ -68,7 +80,7 @@ The configuration has none of these.  The `CONNECT` listener's HTTP filters are 
 **Severity:** Medium.  **Status:** Partly mitigated (N3, N4).
 **Where:** `dns_cache_config` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); the `blocked_v4` set and the loopback rule in [`egress.nft`](../../containers/firewall-router/egress.nft).
 
-As with [SQUID-1](network-gateway-squid-attack-vectors.md#squid-1-allowed-names-resolving-to-forbidden-addresses), an allowed name whose DNS an attacker controls can point anywhere.  Unlike Squid and seekrit-proxy, Envoy's dynamic forward proxy has no list of addresses it refuses: it connects to whatever the name resolves to.  The firewall's blocked set still drops private, link-local (metadata), carrier-grade NAT, multicast, documentation and reserved IPv4 addresses, and it drops IPv6 entirely; Envoy looks up IPv4 addresses only.
+As with [SQUID-1](network-gateway-squid-attack-vectors.md#squid-1-allowed-names-resolving-to-forbidden-addresses), an allowed name whose DNS an attacker controls can point anywhere.  Unlike Squid, Envoy's dynamic forward proxy has no list of addresses it refuses: it connects to whatever the name resolves to.  The firewall's blocked set still drops private, link-local (metadata), carrier-grade NAT, multicast, documentation and reserved IPv4 addresses, and it drops IPv6 entirely; Envoy looks up IPv4 addresses only.
 
 What's left is loopback.  The firewall lets the gateway's namespace talk to itself (`oifname "lo" accept`), for Docker's DNS resolver, so a name resolving to `127.0.0.1` reaches whatever listens there, inside the gateway's namespace.  That's only Envoy's own listener, which takes the request through the same rules again.  There's no admin interface to reach.
 
@@ -107,11 +119,11 @@ Envoy parses hostile input.  If it's subverted, the firewall still limits it to 
 **Severity:** Low.  **Status:** Mitigated.
 **Where:** as [SQUID-3](network-gateway-squid-attack-vectors.md#squid-3-the-runs-ca-with-a-gateway-that-doesnt-use-it); `make_leaves` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py).
 
-The dev container trusts the run's CA for every host.  Envoy never gets its key: with `network-gateway-reads-tls: 'no'`, its `/user-space/ca` is an empty directory, and the key stays on the host, readable only by you, until the run ends.  The key is only used on the host, by `network-gateway-write-config`, to sign a certificate for each host the rules read ([ENVOY-7](#envoy-7-the-read-hosts-certificate-keys)).  So a subverted Envoy can pass as the read hosts, but not as any other.
+The dev container trusts the run's CA for every host.  The CA is new for each run (EC P-256, 30 days), and removed when the run ends, is killed, or is cleaned up.  It has no name constraints: it could sign for any host.  Envoy never gets its key: with `network-gateway-reads-tls: 'no'`, its `/user-space/ca` is an empty directory, and the key stays on the host, readable only by you, until the run ends.  The key is only used on the host, by `network-gateway-write-config`, to sign a certificate for each host the rules read ([ENVOY-7](#envoy-7-the-read-hosts-certificate-keys)).  So a subverted Envoy can pass as the read hosts, but not as any other.
 
 **Red team:** as SQUID-3.  Also check that the gateway's configuration holds no CA key, and no certificate for a host its rules don't read, or for a wildcard, or that's a CA itself.
 
-**When changing this code:** keep Envoy's `network-gateway-reads-tls` at `'no'`.  Keep each certificate to one exact host, a server certificate, not a CA.
+**When changing this code:** keep Envoy's `network-gateway-reads-tls` at `'no'`.  Keep each certificate to one exact host, a server certificate, not a CA.  Keep the CA new for each run.  Name constraints, limited to the hosts with `https` rules, would narrow it further.
 
 ### ENVOY-6: A read host's requests sent somewhere else
 
@@ -131,7 +143,7 @@ Each read host and port has its own internal listener, reached only from the `CO
 **Severity:** Medium.  **Status:** Mitigated.
 **Where:** `make_leaves` and `main` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); `dev-env: runs: network-gateway-mk-leaf` in [`setup.yaml`](../../dist-files/setup.yaml); the gateway's configuration in the run's resources directory.
 
-Each read host's certificate key is in the gateway's configuration, which the gateway runs as its own user to read, so it's readable by others (mode 644).  Whoever can read it can pass as that host to the dev container while it trusts the run's CA.  The script refuses to write it unless a directory above it is yours alone, as `scoter run` does for the seekrit gateway's CA key.  The certificates are new each run, made in a private temporary directory that's removed, valid for 30 days, and only good for as long as the dev container trusts the CA, which is new each run.
+Each read host's certificate key is in the gateway's configuration, which the gateway runs as its own user to read, so it's readable by others (mode 644).  Whoever can read it can pass as that host to the dev container while it trusts the run's CA.  The script refuses to write it unless a directory above it is yours alone, as `scoter run` does for the CA key of a gateway with `network-gateway-reads-tls: 'yes'`.  The certificates are new each run, made in a private temporary directory that's removed, valid for 30 days, and only good for as long as the dev container trusts the CA, which is new each run.
 
 **Red team:** look for the keys outside the configuration: in the temporary directory, in the run's log, in `write-config`'s output.  Check the configuration's directory and its parents during a run.
 
@@ -162,59 +174,75 @@ For a read host, the access log has each request's method and path, which may ca
 ### ENVOY-10: Secrets in the gateway's memory, and their delivery
 
 **Severity:** High.  **Status:** Mitigated.
-**Where:** the inject mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs); [`envoy-inject`](../../containers/network-gateway-envoy/secrets/inject/src/main.rs); `_inject_listener` and `secrets_filter` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/envoy` tmpfs in [`frame.yaml`](../../dist-files/defaults/frame.yaml).
+**Where:** the inject mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs); [`envoy-inject`](../../containers/network-gateway-envoy/secrets/inject/src/main.rs); `_inject_listener` and `secrets_filter` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py); [`gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py) and [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `docker: runs: exec-stdin`; the `/run/envoy` tmpfs in the [`gateway/envoy.yaml`](../../dist-files/defaults/gateway/envoy.yaml) variant.
 
-As [SEEKRIT-2](network-gateway-seekrit-attack-vectors.md#seekrit-2-secrets-in-the-gateways-memory-and-their-delivery): the values reach the gateway only after it starts.  `scoter` runs the store's commands on your host, and sends one JSON document on the standard input of `docker exec -i GATEWAY /usr/local/bin/envoy-inject`, which passes it over a Unix socket (`/run/envoy/inject.sock`, mode 0600, in a tmpfs) to the inject listener.  The values are never in the gateway's configuration, environment, image or files, nor on any command line ([`09-envoy-secrets`](../../integration-tests/09-envoy-secrets/run.sh) checks).  Until the delivery, a request with a placeholder is refused with `503`, never forwarded with the placeholder in it.  Envoy can't use a seekrit.dev token: the store must give the values.
+The values reach the gateway only after it starts.  `scoter` runs the store's commands on your host ([ENVOY-14](#envoy-14-the-secret-store-and-its-commands)), and sends one JSON document on the standard input of `docker exec -i GATEWAY /usr/local/bin/envoy-inject`, which passes it over a Unix socket (`/run/envoy/inject.sock`, mode 0600, in a tmpfs) to the inject listener.  The values are never in the gateway's configuration, environment, image or files, nor on any command line ([`09-envoy-secrets`](../../integration-tests/09-envoy-secrets/run.sh) checks).  Until the delivery, a request with a placeholder is refused with `503`, never forwarded with the placeholder in it.
 
 Every instance of the filter runs in VMs with the same `vm_id`, so they share Envoy's process-wide shared data, which holds the secrets: a pending marker until the delivery, then the values, never changed after.  The delivery swaps the pending marker with compare-and-swap, so only one ever succeeds, even if two arrive at once on different workers; a second gets a `409`.  A value with a control character (which would split a header) is refused, as is anything but `{"values": {...}}`; answers and errors name secrets and describe the payload's shape, never quoting it.
 
-What's left, beyond SEEKRIT-2's (the container tool can reach the gateway; a restart empties it; Python can't wipe memory):
+What's left:
 
+* **The container tool can reach the gateway.**  Anyone who can run `docker exec` on it (you, or a host command with the container tool) can restart it and deliver values of their own before you do, or read its memory with enough privilege.  That access already owns the environment ([BRIDGE](host-bridge-attack-vectors.md)).
+* **A restart empties it.**  `restart: unless-stopped` brings the gateway back without its secrets, until `scoter gateway-post-start`; requests with placeholders fail closed meanwhile.
+* **Python can't wipe memory.**  The values pass through `scoter`'s own process, as text, on their way to `docker exec`.
 * **The socket stays.**  Envoy can't close a static listener, so the socket is there for the gateway's life; the compare-and-swap is what keeps a second delivery out.
-* **No peer check.**  Envoy can't check who connects (seekrit-proxy checks the caller's user with the kernel); only the socket's mode keeps others out.  Root in the gateway (`docker exec -u 0`) can connect, but could already read the process's memory.
+* **No peer check.**  Envoy can't check who connects (as a server could, by asking the kernel for the caller's user); only the socket's mode keeps others out.  Root in the gateway (`docker exec -u 0`) can connect, but could already read the process's memory.
 * **More copies, and Envoy doesn't wipe them.**  The values are in the shared data (Envoy's own memory), in each worker's copy in its Wasm VM, and in each request they're filled into, as it passes through Envoy's buffers.  The filter zeroes its own buffers when it's done with them; Envoy's, it can't.
-* **Zeroing only helps while the process runs.**  This isn't a difference from seekrit-proxy: its zeroing too only runs as its buffers are dropped, and a gateway that's killed (`SIGKILL`, the OOM killer, or a `stop` that outlasts its timeout) leaves whatever it held in pages the kernel takes back.  Linux clears a page before giving it to another process, so what's left in both cases is swap, a core dump, or a snapshot of the machine's memory.
+* **Zeroing only helps while the process runs.**  The filter's zeroing only runs as its buffers are dropped, and a gateway that's killed (`SIGKILL`, the OOM killer, or a `stop` that outlasts its timeout) leaves whatever it held in pages the kernel takes back.  Linux clears a page before giving it to another process, so what's left is swap, a core dump, or a snapshot of the machine's memory.
 
-**Red team:** look for the values in `docker inspect`, `docker logs`, `docker cp` of the gateway, the run's log, and the host's process list while the post-start runs.  Restart the gateway and deliver before `scoter gateway-post-start` does.  Deliver twice, at once, from two connections.  Send payloads with control characters, a token, extra keys, or larger than 1 MiB.
+**Red team:** look for the values in `docker inspect`, `docker logs`, `docker cp` of the gateway, the run's log, and the host's process list while the post-start runs.  Restart the gateway and deliver before `scoter gateway-post-start` does.  Deliver twice, at once, from two connections.  Send payloads with control characters, a `token` key, extra keys, or larger than 1 MiB.
 
 **When changing this code:** never put a value in a command line, an environment variable, a file or the configuration.  Keep the socket a Unix socket, mode 0600, and the delivery one-shot (the compare-and-swap on the pending marker), failing closed before it.
 
 ### ENVOY-11: A secret used through the host its rule allows
 
 **Severity:** High.  **Status:** By design.
-**Where:** fill mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs) and `fill` in [`logic.rs`](../../containers/network-gateway-envoy/secrets/filter/src/logic.rs); the `allow` list `gateway_envoy.py` gives each read host.
+**Where:** the project file's `egress` (`secrets:`, `methods`); the warning in [`checks.py`](../../py/src/dist_bin/surf_scoter_lib/checks.py) and the pull's reviewer; fill mode in [`secrets/filter/src/glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs) and `fill` in [`logic.rs`](../../containers/network-gateway-envoy/secrets/filter/src/logic.rs); the `allow` list `gateway_envoy.py` gives each read host.
 
-As [SEEKRIT-1](network-gateway-seekrit-attack-vectors.md#seekrit-1-a-secret-used-through-the-host-its-rule-allows): the container never holds the value, but it can use it.  Anything in the container can send the placeholder to the host its rule names, with the methods the rule allows, and the request goes out as you.
+The container never holds the value, but it can use it.  Anything in the container can send the placeholder to the host its rule names, with the methods the rule allows, and the request goes out as you.  [NET-1](network-attack-vectors.md#net-1-allowed-domains-are-open-channels) is the same risk, with your credentials attached.
 
-The filter narrows where it fills one: only in header values, never the path, the query string, the `:authority`, `Host`, the method, or the body.  A placeholder in a pseudo-header or `Host` is refused (403); one in the body is sent as it is, so it can't put a value there.  That closes SEEKRIT-1's example (a public gist whose text is the placeholder).  A host that stores a header and shows it back (an audit log of user agents, a webhook's delivery record) can still be made to.  A name the host's rules don't give is refused, whether or not the secret exists, so a refusal never says what the store has.
+The filter narrows where it fills one: only in header values, never the path, the query string, the `:authority`, `Host`, the method, or the body.  A placeholder in a pseudo-header or `Host` is refused (403); one in the body is sent as it is, so it can't put a value there.  So a rule that sends `GITHUB_TOKEN` to `api.github.com` with `POST` can't be used to create a public gist whose text is the placeholder and have the gateway write your token into it, as a gateway that filled bodies would.  A host that stores a header and shows it back (an audit log of user agents, a webhook's delivery record) can still be made to.  A name the host's rules don't give is refused, whether or not the secret exists, so a refusal never says what the store has.
+
+The project only names a secret; you decide whether your store has a value for it, and each name, per host, is a finding at the pull, with a new id when the names change.
 
 **Red team:** put the placeholder in each header a host might store and show back (`User-Agent`, `Referer`, custom headers), and read it from outside.  Try it in the path, percent-encoded, in a cookie, split across two headers, and in trailers.
 
-**When changing this code:** keep filling to header values, and the per-host `allow` list to the rules' names.  Never fill a pseudo-header, `Host`, or the body.
+**When changing this code:** keep filling to header values, and the per-host `allow` list to the rules' names.  Never fill a pseudo-header, `Host`, or the body.  Recommend `methods: [GET]` (and paths, when the gateway gets them) for every rule with `secrets`, and never treat a rule with secrets as low risk in the review.
 
 ### ENVOY-12: Secrets echoed back in responses
 
 **Severity:** Medium.  **Status:** Mitigated.
 **Where:** `Scrubber` in [`logic.rs`](../../containers/network-gateway-envoy/secrets/filter/src/logic.rs); the response callbacks in [`glue.rs`](../../containers/network-gateway-envoy/secrets/filter/src/glue.rs).
 
-As [SEEKRIT-4](network-gateway-seekrit-attack-vectors.md#seekrit-4-secrets-echoed-back-in-responses): the filter scrubs the values it put into a request out of that request's response, in its headers and body, as written, percent-encoded (in either case) or JSON-escaped, for values of 8 bytes or more, putting the placeholder back in their place.  It scrubs the body as it streams, holding back only the end of a chunk that may be the start of a value, so a value split across chunks is still caught.  It removes the request's `Accept-Encoding`, so a server that follows it sends the response uncompressed, where the scrubber can see it, and drops the response's `Content-Length`, as scrubbing changes it.
+A host that reflects a request back (an echo endpoint, an error page quoting a header) would hand the container the value it never held.  The filter scrubs the values it put into a request out of that request's response, in its headers and body, as written, percent-encoded (in either case) or JSON-escaped, for values of 8 bytes or more, putting the placeholder back in their place.  It scrubs the body as it streams, holding back only the end of a chunk that may be the start of a value, so a value split across chunks is still caught.  It removes the request's `Accept-Encoding`, so a server that follows it sends the response uncompressed, where the scrubber can see it, and drops the response's `Content-Length`, as scrubbing changes it.
 
 Another encoding (base64, hex), a short value, or a server that compresses its response anyway gets through.  A response that ends with trailers right after the start of a value loses those held-back bytes.
 
 **Red team:** find an endpoint on an allowed host that reflects headers or bodies, and get the value back base64-encoded, compressed against `Accept-Encoding`, split across chunks, or followed by trailers.  Check a value shorter than 8 bytes.
 
-**When changing this code:** keep the scrubbing on for every request a value went into, and `Accept-Encoding` removed from those requests.
+**When changing this code:** keep the scrubbing on for every request a value went into, and `Accept-Encoding` removed from those requests.  A rule's methods, limiting what the container can ask for, matter more than the scrubbing.
 
 ### ENVOY-13: The secrets filter
 
 **Severity:** Medium.  **Status:** Mitigated.
 **Where:** [`containers/network-gateway-envoy/secrets`](../../containers/network-gateway-envoy/secrets/); its build in the [Dockerfile](../../containers/network-gateway-envoy/Dockerfile); `secrets_filter` in [`gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py).
 
-The filter is Surf Scoter's own code, holding your secrets, inside Envoy.  It runs in Envoy's V8 Wasm sandbox, which gives it no files, sockets or processes: only the headers and bodies of the requests it's on, the shared data, and filter state.  It makes no calls out of its own (`dispatch_http_call`), and sets only its own filter state.  It fails closed: Envoy won't start if the module is missing, won't load, or refuses its configuration, and the image's build checks that it loads in that Envoy (`validate-secrets.json`), after running its tests.  Its crates are pinned by `Cargo.lock` (`--locked`), and the build image by tag, like the seekrit gateway's.  The inject listener needs `allow_on_headers_stop_iteration`, so Envoy hands it a delivery's body.
+The filter is Surf Scoter's own code, holding your secrets, inside Envoy.  It runs in Envoy's V8 Wasm sandbox, which gives it no files, sockets or processes: only the headers and bodies of the requests it's on, the shared data, and filter state.  It makes no calls out of its own (`dispatch_http_call`), and sets only its own filter state.  It fails closed: Envoy won't start if the module is missing, won't load, or refuses its configuration, and the image's build checks that it loads in that Envoy (`validate-secrets.json`), after running its tests.  Its crates are pinned by `Cargo.lock` (`--locked`), and the build image by tag.  The inject listener needs `allow_on_headers_stop_iteration`, so Envoy hands it a delivery's body.
 
 **Red team:** fuzz the placeholder parser and the payload parser; send header values that are huge, full of `{{seekrit:`, or invalid UTF-8; look for a panic that leaves a request unfilled but forwarded.
 
 **When changing this code:** keep the filter free of calls out, the parsers' errors free of input, and the build `--locked`.  Changes to the filter, its crates, or how `gateway_envoy.py` configures it need a security review.
+
+### ENVOY-14: The secret store and its commands
+
+**Severity:** Medium.  **Status:** Mitigated.
+**Where:** `read_store`, `entry_value` and `_program` in [`gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py); `project-state: paths: secret-store` in [`setup.yaml`](../../dist-files/setup.yaml).
+
+The store decides which values go out, and its `command` entries run on your host, as you.  So it's read only if it's a regular file, yours, readable by nobody else, not a symlink, and outside the project, its files directory, its clone, the repository and the project state directory.  It can hold only `[secrets]`; any other key is refused.  A command's program is a name found through the absolute entries of your `PATH`, or an absolute path, and never inside any of those.  Only the secrets the configuration's rules name are read and sent; the store's other entries stay put.  The store's path is a guarded setting.  A `value` entry is your secret in a plain file: prefer a command that asks your password manager.
+
+**Red team:** from a project, try to get the store read from inside it (a `.envrc` setting `SURF_SCOTER_HOME`, a symlink, a relative `PATH` entry with a program named as a store command).  Get a store command's output into an error message.
+
+**When changing this code:** never read the store from anywhere a project or the container could write, never run its commands from there, and never print a value.
 
 
 ## Sensitive code
@@ -222,8 +250,9 @@ The filter is Surf Scoter's own code, holding your secrets, inside Envoy.  It ru
 Changes to these files can weaken the Envoy gateway, and need a security review:
 
 * [`containers/network-gateway-envoy/`](../../containers/network-gateway-envoy/): the image, its default configuration, and the secrets filter and `envoy-inject` ([ENVOY-13](#envoy-13-the-secrets-filter)).
-* [`py/src/dist_bin/gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py), and [`py/src/dist_bin/surf_scoter_lib/gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py), the store and delivery it shares with the seekrit gateway: what reaches the gateway, and how.
+* [`py/src/dist_bin/gateway_postrun_envoy.py`](../../py/src/dist_bin/gateway_postrun_envoy.py), [`py/src/dist_bin/surf_scoter_lib/gateway_secrets.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_secrets.py) and [`py/src/dist_bin/main_gateway_post_start.py`](../../py/src/dist_bin/main_gateway_post_start.py): the secret store, and what reaches the gateway, and how.
 * [`py/src/dist_bin/gateway_envoy.py`](../../py/src/dist_bin/gateway_envoy.py): what Envoy is told to allow, and how; see [ENVOY-1](#envoy-1-the-host-checked-isnt-the-host-dialled).
 * [`py/tests/test_gateway_envoy.py`](../../py/tests/test_gateway_envoy.py): the invariant tests.
 * [`py/src/dist_bin/surf_scoter_lib/gateway_start.py`](../../py/src/dist_bin/surf_scoter_lib/gateway_start.py): the run's CA, and which gateway gets it.
 * `dev-env: runs: network-gateway-mk-leaf` in [`dist-files/setup.yaml`](../../dist-files/setup.yaml): the read hosts' certificates.
+* The gateway's mounts in [`dist-files/defaults/frame.yaml`](../../dist-files/defaults/frame.yaml) and its tmpfs in [`gateway/envoy.yaml`](../../dist-files/defaults/gateway/envoy.yaml), and the CA and placeholder handling in [`containers/dev-env/entrypoint.sh`](../../containers/dev-env/entrypoint.sh).

@@ -85,7 +85,6 @@ jobs:
       matrix:
         test:
           - 03-run-and-kill
-          - 07-seekrit-gateway
           - 08-envoy-gateway
           - 09-envoy-secrets
           - 10-compose-settings

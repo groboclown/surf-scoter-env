@@ -4,8 +4,9 @@
 //! standard input, and sends it to the inject listener's Unix socket.  It
 //! prints the gateway's answer, which names secrets but never holds a value.
 //!
-//! Exit codes, as `seekrit-proxy inject`'s: 0, taken; 1, refused (already
-//! delivered, or a bad payload); 2, couldn't reach the socket, or no answer.
+//! Exit codes, as `gateway_secrets.INJECT_*` expects: 0, taken; 1, refused
+//! (already delivered, or a bad payload); 2, couldn't reach the socket, or no
+//! answer.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

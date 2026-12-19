@@ -27,7 +27,7 @@ class EnvoyScriptTest(_Base):
         """Envoy takes values only, keeps its socket, and has none when the rules name no secrets."""
         self.assertEqual(gateway_postrun_envoy.INJECTOR, gateway_secrets.Injector(
             command=("/usr/local/bin/envoy-inject", "--socket", gateway_envoy.INJECT_SOCKET),
-            allow_token=False, socket_closes=False, skip_without_names=True,
+            socket_closes=False, skip_without_names=True,
         ))
 
     @unittest.skipUnless(POSIX, "file modes")
@@ -44,7 +44,7 @@ class EnvoyScriptTest(_Base):
 
     @unittest.skipUnless(POSIX, "file modes")
     def test_no_token(self) -> None:
-        """Envoy can't resolve a seekrit.dev token: a store with one sends nothing."""
+        """A store with the former seekrit gateway's `seekrit-token` key is refused: nothing is sent."""
         self.rules = [_rule("api.github.com", secrets=["GITHUB_TOKEN"])]
         self.write_store('seekrit-token = { value = "skt_abc" }\n')
         self.assertEqual(self.run_main(), 1)

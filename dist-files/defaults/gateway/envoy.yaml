@@ -37,7 +37,10 @@ service:
       max-size: 10m
   restart: unless-stopped
   # Where the gateway makes a socket only it uses, to take its secrets once,
-  # after it starts; held in memory only (see seekrit.yaml).
+  # after it starts; held in memory only.  Sticky and open, as the gateway's
+  # own user makes its socket in it (the socket itself is the user's alone).
+  # The short form, so the runtime reads `mode` as octal, whichever compose
+  # reads this.
   tmpfs:
     - /run/envoy:mode=1777,size=65536
 rules: {}

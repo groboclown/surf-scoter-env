@@ -61,9 +61,8 @@ def _follow_poll(config: UserConfig, container: str, parser: netlog.Parser, as_j
     """Follow by reading the log again and again, showing only what's new.
 
     New is a line the last read didn't have, in the log's order.  Its lines
-    carry their time (to the microsecond, for seekrit), so they don't repeat;
-    the log may be cut short in the meantime (the gateway's `max-size`), but only
-    of lines already shown.
+    carry their time, so they don't repeat; the log may be cut short in the
+    meantime (the gateway's `max-size`), but only of lines already shown.
     """
     before: set[str] = set()
     while True:

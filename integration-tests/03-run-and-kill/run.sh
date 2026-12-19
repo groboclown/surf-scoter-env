@@ -159,7 +159,7 @@ it_expect "${IT_SANDBOX}/ssh-ca.log" "/run/scoter-ca/ca-bundle.pem"
     || it_fail "the dev container's gateway CA isn't the run's"
 "${tool}" exec "${host}-ng" ls /user-space/ca 2> /dev/null | grep -q . \
     && it_fail "the Squid gateway was given the CA's directory"
-"${tool}" exec "${host}-ng" test -e /run/seekrit \
+"${tool}" exec "${host}-ng" test -e /run/envoy \
     && it_fail "the Squid gateway has another gateway's socket directory"
 it_expect "${resources}/docker-compose.json" '"no-new-privileges:true"'
 

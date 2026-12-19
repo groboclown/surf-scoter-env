@@ -1,37 +1,35 @@
 # Secrets, and Seeing the Network
 
-A tool in the dev container often needs a credential: a token for a package registry, or for an API.  Put the token in the container, and anything in the container can read it, and send it anywhere it can reach.  The seekrit and Envoy network gateways give you another way: the container holds only a placeholder, such as `{{seekrit:GITHUB_TOKEN}}`, and the gateway puts your real value in its place as the request leaves, only toward the host your configuration names.
+A tool in the dev container often needs a credential: a token for a package registry, or for an API.  Put the token in the container, and anything in the container can read it, and send it anywhere it can reach.  The Envoy network gateway gives you another way: the container holds only a placeholder, such as `{{seekrit:GITHUB_TOKEN}}`, and the gateway puts your real value in its place as the request leaves, only toward the host your configuration names.  (The `seekrit:` in the placeholder is kept from the seekrit gateway Surf Scoter used to ship, so tools set up for it keep working; it's only a fixed string.)
 
-This page shows how to set it up, and how to see what the container does through the network with `scoter netlog`, whichever gateway you run.  The [seekrit gateway's](security/network-gateway-seekrit-attack-vectors.md) and [Envoy gateway's](security/network-gateway-envoy-attack-vectors.md) attack vectors cover what each protects, and what it doesn't.
+This page shows how to set it up, and how to see what the container does through the network with `scoter netlog`, whichever gateway you run.  The [Envoy gateway's attack vectors](security/network-gateway-envoy-attack-vectors.md) cover what it protects, and what it doesn't.
 
 
-## Choosing the seekrit gateway
+## Choosing the Envoy gateway
 
-Squid is the default gateway.  It only sees which host a connection goes to, and can't fill in secrets.  To use the seekrit gateway, choose its variant in your own [setup file](system-config-file.md):
+Squid is the default gateway.  It only sees which host a connection goes to, and can't fill in secrets.  To use the Envoy gateway, choose its variant in your own [setup file](system-config-file.md):
 
 ```yaml
 dev-env:
     role-variants:
-        gateway: seekrit
+        gateway: envoy
 ```
 
-The variant ([`gateway/seekrit.yaml`](../dist-files/defaults/gateway/seekrit.yaml)) carries the gateway's settings: its container, its image, and the scripts that write its configuration and give it its secrets.  `scoter compose list` lists the variants.
+The variant ([`gateway/envoy.yaml`](../dist-files/defaults/gateway/envoy.yaml)) carries the gateway's settings: its container, its image, and the scripts that write its configuration and give it its secrets (`gateway_postrun_envoy.py`, as its `network-gateway-post-start`).  `scoter compose list` lists the variants.
 
-The gateway is part of what a pull records, so pull your projects again after the change.  The first run builds the gateway's image, which compiles seekrit-proxy: it takes a while.
+The gateway is part of what a pull records, so pull your projects again after the change.  The first run builds the gateway's image, which compiles its secrets filter: it takes a while.
 
-### Or the Envoy gateway
-
-The Envoy gateway fills in secrets too, with its own secrets filter.  Choose it with `role-variants: {gateway: envoy}`; its variant ([`gateway/envoy.yaml`](../dist-files/defaults/gateway/envoy.yaml)) runs `gateway_postrun_envoy.py` as its `network-gateway-post-start`.  It differs from the seekrit gateway in three ways:
+How it fills in secrets:
 
 * It fills a placeholder only into a request's **header values**.  One in the path or query string is refused, and one in the body is sent as it is, never filled.
-* Your secret store must give the **values** (`[secrets]`): it can't use a seekrit.dev token.
+* Your secret store gives the **values** (`[secrets]`).
 * After it has its secrets, a second `scoter gateway-post-start` is refused; restart the gateway to give them again.
 
 What changes:
 
 * **`tls` rules** work as with Squid: the connection passes through untouched.
 * **`https` rules** are read: the gateway checks each request's method, and can fill in secrets.  For that, the dev container trusts a certificate authority made for each run; tools find it through `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS`.  A tool with its own trust store, such as Java's, needs the CA (`$SCOTER_GATEWAY_CA`) added to it.
-* **Wildcard hosts** (`*.example.com`) are refused: list each host.
+* **Wildcard hosts** (`*.example.com`) work for `tls` rules, but an `https` rule (and so a secret) must name its host exactly.
 
 
 ## Naming a secret in the project
@@ -66,8 +64,6 @@ OTHER_KEY = { value = "..." }
 ```shell
 chmod 600 ~/.config/surf-scoter.d/secrets/my-project-c593c7ec2d55.toml
 ```
-
-Instead of `[secrets]`, it can hold a seekrit.dev service token, which gives the values itself: `seekrit-token = { command = ["pass", "show", "seekrit/my-project"] }`.
 
 When the environment starts, `scoter` reads the names the rules give, gets each value, and hands them to the gateway, into its memory only.  A name the store doesn't have stops the run before anything is sent.  The store must be outside the project and its clone, a file you own, and not a symlink; a command's program must be found outside the project.
 
@@ -109,7 +105,7 @@ Refused hosts.  If the container needs one, its rule goes in the project's `egre
   - {host: example.com, protocol: tls}
 ```
 
-With Squid, it shows the hosts reached and refused; with Envoy, also how much each tunnel carried, and the requests it read and what they got; with the seekrit gateway, also the requests it read, what they got, and the secrets put in, by name only; Envoy shows the secrets put in, by name, too.  For each refused host, it suggests the rule that would allow it; it never changes your configuration.
+With Squid, it shows the hosts reached and refused; with Envoy, also how much each tunnel carried, the requests it read and what they got, and the secrets put in, by name only.  For each refused host, it suggests the rule that would allow it; it never changes your configuration.
 
 * `scoter netlog --follow` shows each event as it happens, until you stop it.  Where your container tool can't follow a log (Podman on WSL2), it reads the log again every few seconds; to follow it directly, set the setup's `docker: runs: logs-follow` to `${exec} logs --follow {x:name}`.
 * `scoter netlog --json` gives the events as data.

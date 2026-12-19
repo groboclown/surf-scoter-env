@@ -8,7 +8,7 @@ project file's own (`current-project-setup`).
 Each gateway enforces what it can.  A rule it can't enforce is refused, with
 the reason; it's never dropped, or loosened into something broader.  Each
 gateway's own translation is in its script (`gateway_squid.py` for Squid,
-`gateway_seekrit.py` for seekrit-proxy, `gateway_envoy.py` for Envoy),
+`gateway_envoy.py` for Envoy),
 which the setup's `network-gateway: runs: write-config` runs.
 """
 import re
@@ -25,7 +25,9 @@ MAX_HOST_NAME_CHARS = 253
 MAX_LABEL_CHARS = 63
 
 _LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
-# A secret's name: what `{{seekrit:NAME}}` names (the generator's check).
+# A secret's name: what the placeholder `{{seekrit:NAME}}` names (the
+# generator's check).  The `seekrit:` prefix is kept from the former seekrit
+# gateway, for compatibility.
 _SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
 

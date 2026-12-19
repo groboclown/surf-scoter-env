@@ -68,13 +68,10 @@ The files in this repository grew organically as the design and ideas grew.  It 
 
 ## Network Gateway Follow-ups
 
-Ideas left over from adding the seekrit gateway (see the [seekrit gateway's attack vectors](../security/network-gateway-seekrit-attack-vectors.md)):
+Ideas for the Envoy gateway, which reads TLS (see the [Envoy gateway's attack vectors](../security/network-gateway-envoy-attack-vectors.md)):
 
-- **Port 80, and a test server.**  Opening TCP 80 in the firewall ([`egress.nft`](../../containers/firewall-router/egress.nft)), with `dev-env: value-lists: network-gateway-ports`, would let `http` rules work with the seekrit gateway; secrets still never go over it.  With an allowed test-server CIDR (seekrit's `[egress] allow_cidr`), integration tests could run their own server to check what the gateway lets through, refuses, and sends.
-- **Wildcard hosts with the seekrit gateway.**  seekrit-proxy matches hosts exactly, so the gateway refuses `*.` rules.  A patch for suffix matching, with the same public-suffix refusals as the generator, would let it take them.
 - **Name constraints on the run's CA.**  The dev container trusts the run's CA for every host.  Limiting it to the hosts with `https` rules (X.509 name constraints) would stop a stolen key from intercepting anything else.
-- **Per-gateway hardening in the compose file.**  `read_only: true` and a fixed `user:` suit the seekrit gateway, but not Squid, which writes at run time; the compose file has one gateway service for both.
-- **Paths in egress rules.**  seekrit-proxy can limit a rule to paths as well as methods, which would narrow what a secret can be used for.
-- **Upstream the patches.**  The ports (0001) and CA loading (0006) patches stand alone, and fix upstream behavior; the fewer patches, the less rebasing.
-- **An OpenTelemetry collector.**  seekrit-proxy can export traces and metrics; a collector beside the gateway would give `scoter netlog` history beyond the container's log.
-- **A corporate TLS-inspection CA.**  On a network that re-signs TLS, the seekrit gateway can't verify the hosts it reads (it trusts only its built-in roots).  An `upstream_ca` setting, from the user's setup, would add theirs.
+- **Per-gateway hardening in the compose file.**  `read_only: true` and a fixed `user:` could suit the Envoy gateway, if it writes nothing at run time outside its tmpfs, but not Squid, which does; each gateway variant's `service:` could set them.
+- **Paths in egress rules.**  Envoy's routes can match paths as well as methods, which would narrow what a secret can be used for.
+- **An OpenTelemetry collector.**  Envoy can export access logs and metrics over OpenTelemetry; a collector beside the gateway would give `scoter netlog` history beyond the container's log.
+- **A corporate TLS-inspection CA.**  On a network that re-signs TLS, the Envoy gateway can't verify the hosts it reads (it trusts only the image's system CAs).  A setting from the user's setup that adds their CA would let it.

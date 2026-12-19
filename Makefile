@@ -34,7 +34,6 @@ LOCAL_CONTAINER_TAG_PREFIX ?= local-surf-scoter-env/
 DEV_ENV_TAG = $(LOCAL_CONTAINER_TAG_PREFIX)dev-env:build
 FIREWALL_ROUTER_TAG = $(LOCAL_CONTAINER_TAG_PREFIX)firewall-router:build
 NETWORK_GATEWAY_SQUID_TAG = $(LOCAL_CONTAINER_TAG_PREFIX)network-gateway-squid:build
-NETWORK_GATEWAY_SEEKRIT_TAG = $(LOCAL_CONTAINER_TAG_PREFIX)network-gateway-seekrit:build
 NETWORK_GATEWAY_ENVOY_TAG = $(LOCAL_CONTAINER_TAG_PREFIX)network-gateway-envoy:build
 
 PROJECT_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
@@ -292,19 +291,6 @@ clean: network-gateway-squid-clean
 network-gateway-squid-clean:
 	-$(DOCKER) rmi $(NETWORK_GATEWAY_SQUID_TAG)
 
-## network-gateway-seekrit-image Build the seekrit network-gateway image.
-.PHONY: network-gateway-seekrit-image
-build: network-gateway-seekrit-image
-image: network-gateway-seekrit-image
-network-gateway-seekrit-image:
-	cd containers/network-gateway-seekrit && $(DOCKER) build -t $(NETWORK_GATEWAY_SEEKRIT_TAG) .
-
-## network-gateway-seekrit-clean Delete the local seekrit network-gateway image.
-.PHONY: network-gateway-seekrit-clean
-clean: network-gateway-seekrit-clean
-network-gateway-seekrit-clean:
-	-$(DOCKER) rmi $(NETWORK_GATEWAY_SEEKRIT_TAG)
-
 ## network-gateway-envoy-image Build the Envoy network-gateway image.
 .PHONY: network-gateway-envoy-image
 build: network-gateway-envoy-image
@@ -386,7 +372,7 @@ python-bandit:
 # The tests that start no containers (their container tool is a stand-in),
 # and those that build the images and run an environment.
 IT_LOCAL_TESTS ?= 01-pull-and-remove 02-re-pull 04-lock-and-unlock 05-cleanup 06-init
-IT_CONTAINER_TESTS ?= 03-run-and-kill 07-seekrit-gateway 08-envoy-gateway 09-envoy-secrets 10-compose-settings 11-file-vcs
+IT_CONTAINER_TESTS ?= 03-run-and-kill 08-envoy-gateway 09-envoy-secrets 10-compose-settings 11-file-vcs
 # The container tool the tests drive: docker, or anything that takes its commands.
 IT_CONTAINER_TOOL ?= $(DOCKER)
 
@@ -500,19 +486,6 @@ target/images/network-gateway-squid.tar: network-gateway-squid-image target/imag
 	test -f $@ && rm $@ || true
 	$(DOCKER) save -o $@ $(NETWORK_GATEWAY_SQUID_TAG)
 
-sbom: target/sboms/surf-scoter-network-gateway-seekrit.cdx.json
-target/sboms/surf-scoter-network-gateway-seekrit.cdx.json: target/images/network-gateway-seekrit.tar
-	$(CDXGEN) -t docker --format cyclonedx \
-		--author "Surf Scoter Team" \
-		--project-version $(VERSION) \
-		--project-name "surf-scoter network-gateway-seekrit" \
-		--output $@ \
-		$<
-
-target/images/network-gateway-seekrit.tar: network-gateway-seekrit-image target/images
-	test -f $@ && rm $@ || true
-	$(DOCKER) save -o $@ $(NETWORK_GATEWAY_SEEKRIT_TAG)
-
 sbom: target/sboms/surf-scoter-network-gateway-envoy.cdx.json
 target/sboms/surf-scoter-network-gateway-envoy.cdx.json: target/images/network-gateway-envoy.tar
 	$(CDXGEN) -t docker --format cyclonedx \
@@ -595,15 +568,6 @@ target/sboms/surf-scoter-network-gateway-squid.scan.json: target/sboms/surf-scot
 		--output-file $@
 	$(OSVSCANNER) scan source \
 		--lockfile $<
-
-# This has nothing to scan, because it's a distroless image, so the
-# scanner will fail.
-scan: target/sboms/surf-scoter-network-gateway-seekrit.scan.json
-target/sboms/surf-scoter-network-gateway-seekrit.scan.json: target/sboms/surf-scoter-network-gateway-seekrit.cdx.json
-	-$(OSVSCANNER) scan source \
-		--lockfile $< \
-		--format json \
-		--output-file $@
 
 # This has nothing to scan, because it's a distroless image, so the
 # scanner will fail.
