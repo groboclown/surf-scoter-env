@@ -73,9 +73,9 @@ class LifecycleBase(PullBase):
         removing = set(link.removing) if link else set()
         return {c.name: c.id for c in configs.list_configs(verified, self.env_id) if c.id not in removing}
 
-    def lock(self, decision: str = reviewer.APPROVE, keep: Path | None = None) -> int:
+    def lock(self, decision: str = reviewer.APPROVE, keep: Path | None = None, name: str | None = None) -> int:
         return lifecycle.lock(
-            self.config(), porcelain.Options(), keep=keep, say=self.lines.append,
+            self.config(), porcelain.Options(name=name), keep=keep, say=self.lines.append,
             review_with=self.decide(decision),  # type: ignore[arg-type]
         )
 
@@ -111,6 +111,32 @@ class LifecycleTest(LifecycleBase):
         self.assertEqual(set(self.names()), {"default"})
         self.assertEqual(link.last_reviewed, before.last_reviewed)
         self.assertFalse(root.exists())
+
+    def test_lock_under_another_name(self) -> None:
+        """Locked under another name, it's stored beside the one unlocked from, which stays as it was."""
+        self.pull()
+        before = self.link()
+        assert before is not None  # nosec: B101  # narrowing for the type checker
+        root = lifecycle.unlock(self.config())
+        (root / "files" / "env" / "Dockerfile").write_text("FROM scratch\nRUN edited\n", encoding="utf-8")
+        self.assertEqual(self.lock(name="experiment"), 0, self.lines)
+        link = self.link()
+        assert link is not None  # nosec: B101  # narrowing
+        self.assertIsNone(link.unlocked)
+        self.assertEqual(self.names(), {"default": before.in_use, "experiment": link.in_use})
+        self.assertEqual(link.last_reviewed, before.last_reviewed)
+        self.assertFalse(root.exists())
+        # A name another configuration has is refused before the review, and the copy stays unlocked.
+        lifecycle.unlock(self.config())
+        reviews = len(self.seen_sessions)
+        self.assertEqual(self.lock(name="default"), 1)
+        self.assertIn("already a configuration named `default`", self.lines[-1])
+        self.assertEqual(len(self.seen_sessions), reviews)
+        self.assertIsNotNone(self.link().unlocked)  # type: ignore[union-attr]
+        # Its own name replaces it, as a lock without one does.
+        self.assertEqual(self.lock(name="experiment"), 0, self.lines)
+        self.assertEqual(set(self.names()), {"default", "experiment"})
+        self.assertNotEqual(self.names()["experiment"], link.in_use)
 
     def in_use(self) -> configs.LockedConfig:
         link = self.link()

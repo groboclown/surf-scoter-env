@@ -23,6 +23,17 @@ Once you have it [installed](docs/install.md), you'll want to look at:
 * [Connect to the dev environment](docs/connect.md)
 * [Configuring a project for others to use](docs/project-configuration-file.md)
 
+## Using Surf Scoter
+
+Surf Scoter requires you to have Python 3.12 or better installed, and a container technology running (such as Docker or Podman).  It's written to work on Windows, Mac, or Linux.
+
+Once you have it [installed](docs/install.md), you'll want to look at:
+
+* [Basic usage patterns](docs/patterns-usage.md)
+* [Keeping your environment secure](docs/patterns-lockdown.md)
+* [Configuring your user settings](docs/system-config-file.md).  No developer environment is the same, so Surf Scoter allows for lots of configuration.
+* [Initial project setup](docs/new-project-setup.md)
+* [Configuring a project for others to use](docs/project-configuration-file.md)
 
 ## Security Notes
 
