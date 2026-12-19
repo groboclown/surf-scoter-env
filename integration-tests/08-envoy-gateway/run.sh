@@ -131,20 +131,24 @@ it_expect_not "${config}" "$( sed -n 2p "${resources}/ca/gateway-ca-key.pem" )"
 [ "$( stat -c %a "${resources}/ca/gateway-ca-key.pem" )" = 600 ] || it_fail "the CA's key isn't private"
 
 it_say "the read host works, with the rule's methods, for itself only"
-[ "$( status_of https://registry.npmjs.org/ )" = 200 ] || it_fail "registry.npmjs.org wasn't reachable through the gateway's certificate"
-[ "$( status_of -X POST https://registry.npmjs.org/ )" = 403 ] || it_fail "a POST got past the rule's methods"
-[ "$( status_of -H "'Host: example.com'" https://registry.npmjs.org/ )" = 403 ] \
-    || it_fail "a request naming another host was sent on"
+got=$( status_of https://registry.npmjs.org/ )
+[ "${got}" = 200 ] || it_fail "registry.npmjs.org wasn't reachable through the gateway's certificate (got ${got})"
+got=$( status_of -X POST https://registry.npmjs.org/ )
+[ "${got}" = 403 ] || it_fail "a POST got past the rule's methods (got ${got})"
+got=$( status_of -H "'Host: example.com'" https://registry.npmjs.org/ )
+[ "${got}" = 403 ] || it_fail "a request naming another host was sent on (got ${got})"
 
 it_say "a subdomain of the wildcard is passed through"
-[ "$( connect_of https://api.github.com/ )" = 200 ] || it_fail "api.github.com (*.github.com) wasn't reachable"
+got=$( connect_of https://files.pythonhosted.org/ )
+[ "${got}" = 200 ] || it_fail "files.pythonhosted.org (*.pythonhosted.org) wasn't reachable (got ${got})"
 
 it_say "everything else is refused by Envoy's routes, without a lookup"
-for url in https://github.com/ https://example.com/ https://registry.npmjs.org:8443/; do
-    [ "$( connect_of "${url}" )" = 404 ] || it_fail "${url} wasn't refused by the gateway (404)"
+for url in https://pythonhosted.org/ https://example.com/ https://registry.npmjs.org:8443/; do
+    got=$( connect_of "${url}" )
+    [ "${got}" = 404 ] || it_fail "${url} wasn't refused by the gateway (404; got ${got})"
 done
-[ "$( in_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://registry.npmjs.org/" || true )" = 404 ] \
-    || it_fail "plain HTTP to an allowed host wasn't refused (404)"
+got=$( in_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://registry.npmjs.org/" || true )
+[ "${got}" = 404 ] || it_fail "plain HTTP to an allowed host wasn't refused (404; got ${got})"
 # The last request (the plain HTTP one), as Envoy writes its log in batches;
 # earlier lines for this host would match anything shorter.
 gateway_log '"authority":"registry.npmjs.org","bytes_down":0,"bytes_up":0,"code":404,"flags":"NR"'
@@ -172,7 +176,7 @@ it_expect "${IT_SANDBOX}/netlog.log" "GET registry.npmjs.org/ -> 200"
 it_expect "${IT_SANDBOX}/netlog.log" "POST registry.npmjs.org/ -> 403"
 it_expect "${IT_SANDBOX}/netlog.log" "intercept"
 it_expect "${IT_SANDBOX}/netlog.log" "{host: example.com, protocol: tls}"
-it_expect "${IT_SANDBOX}/netlog.log" "{host: github.com, protocol: tls}"
+it_expect "${IT_SANDBOX}/netlog.log" "{host: pythonhosted.org, protocol: tls}"
 it_expect "${IT_SANDBOX}/netlog.log" "{host: registry.npmjs.org, protocol: tls, port: 8443}"
 it_expect "${IT_SANDBOX}/netlog.log" "{host: registry.npmjs.org, protocol: http}"
 

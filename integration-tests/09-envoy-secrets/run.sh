@@ -16,7 +16,7 @@
 #   * `scoter kill` stops it all.
 #
 # Like 03, it builds the real images (the gateway compiles its secrets
-# filter), runs containers, and needs the network: GitHub's API answers the
+# filter), runs containers, and needs the network: npm's registry answers the
 # request the secret goes into (401, for the made-up value).
 . "$( dirname "$0" )/../common/lib.sh"
 
@@ -56,7 +56,7 @@ start_run() {
         kill -0 "${run_pid}" 2> /dev/null || { cat "$1" >&2; it_fail "the run ended before the environment started"; }
         host=$( running_field host )
         if [ -n "${host}" ] && is_running "${host}" && is_running "${host}-ng" \
-                && grep -q "took 1 secret(s): GITHUB_TOKEN" "$1"; then
+                && grep -q "took 1 secret(s): NPM_TOKEN" "$1"; then
             return 0
         fi
         sleep 5
@@ -83,7 +83,7 @@ in_ssh() {
 
 # status_of ARGS...: the HTTP status curl gets in the dev container, through
 # the gateway; 000 when the connection itself is refused.  The ARGS are read
-# by the session's shell, so `"$GITHUB_TOKEN"` there is its placeholder.
+# by the session's shell, so `"$NPM_TOKEN"` there is its placeholder.
 status_of() {
     in_ssh "curl -s -o /dev/null -w '%{http_code}' --max-time 30 $*" || true
 }
@@ -123,7 +123,7 @@ case "${store}" in
     *) it_fail "the secret store isn't where it should be: ${store}" ;;
 esac
 mkdir -p -m 700 "$( dirname "${store}" )"
-printf '[secrets]\nGITHUB_TOKEN = { command = ["printf", "%%s\\n", "%s"] }\n' "${SECRET_VALUE}" > "${store}"
+printf '[secrets]\nNPM_TOKEN = { command = ["printf", "%%s\\n", "%s"] }\n' "${SECRET_VALUE}" > "${store}"
 chmod 600 "${store}"
 
 it_say "starting the run (building the images; this can take a while)"
@@ -139,25 +139,28 @@ it_expect "${resources}/gateway-config" "envoy.filters.http.wasm"
 it_expect "${resources}/gateway-config" "/run/envoy/inject.sock"
 
 it_say "an ssh session has the placeholder, never the value"
-in_ssh 'printenv GITHUB_TOKEN' > "${IT_SANDBOX}/env.log" || it_fail "no GITHUB_TOKEN in the session"
-it_expect "${IT_SANDBOX}/env.log" "{{seekrit:GITHUB_TOKEN}}"
+in_ssh 'printenv NPM_TOKEN' > "${IT_SANDBOX}/env.log" || it_fail "no NPM_TOKEN in the session"
+it_expect "${IT_SANDBOX}/env.log" "{{seekrit:NPM_TOKEN}}"
 in_ssh 'env' > "${IT_SANDBOX}/all-env.log" || true
 it_expect_not "${IT_SANDBOX}/all-env.log" "${SECRET_VALUE}"
 
 it_say "the passed-through host works"
-[ "$( status_of https://pypi.org/simple/ )" = 200 ] || it_fail "pypi.org wasn't reachable"
+got=$( status_of https://pypi.org/simple/ )
+[ "${got}" = 200 ] || it_fail "pypi.org wasn't reachable (got ${got})"
 
 it_say "the read host gets the secret, in a header, with the methods its rule gives, and nothing else gets out"
-[ "$( status_of -H '"Authorization: Bearer $GITHUB_TOKEN"' https://api.github.com/user )" = 401 ] \
-    || it_fail "api.github.com didn't answer the request (with the made-up value, 401)"
-gateway_log '"injected":"GITHUB_TOKEN"'
-it_expect "${IT_SANDBOX}/gateway.log" '"injected":"GITHUB_TOKEN"'
-[ "$( status_of -X POST https://api.github.com/user )" = 403 ] || it_fail "a POST got past the rule's methods"
-[ "$( status_of -g "'https://api.github.com/user?t={{seekrit:GITHUB_TOKEN}}'" )" = 403 ] \
-    || it_fail "a placeholder in the path wasn't refused"
-[ "$( status_of -H '"X-Other: {{seekrit:OTHER_TOKEN}}"' https://api.github.com/user )" = 403 ] \
-    || it_fail "a secret the rules don't name wasn't refused"
-[ "$( status_of https://example.com/ )" = 000 ] || it_fail "a host without a rule was reachable"
+got=$( status_of -H '"Authorization: Bearer $NPM_TOKEN"' https://registry.npmjs.org/-/whoami )
+[ "${got}" = 401 ] || it_fail "registry.npmjs.org didn't answer the request (with the made-up value, 401; got ${got})"
+gateway_log '"injected":"NPM_TOKEN"'
+it_expect "${IT_SANDBOX}/gateway.log" '"injected":"NPM_TOKEN"'
+got=$( status_of -X POST https://registry.npmjs.org/-/whoami )
+[ "${got}" = 403 ] || it_fail "a POST got past the rule's methods (got ${got})"
+got=$( status_of -g "'https://registry.npmjs.org/-/whoami?t={{seekrit:NPM_TOKEN}}'" )
+[ "${got}" = 403 ] || it_fail "a placeholder in the path wasn't refused (got ${got})"
+got=$( status_of -H '"X-Other: {{seekrit:OTHER_TOKEN}}"' https://registry.npmjs.org/-/whoami )
+[ "${got}" = 403 ] || it_fail "a secret the rules don't name wasn't refused (got ${got})"
+got=$( status_of https://example.com/ )
+[ "${got}" = 000 ] || it_fail "a host without a rule was reachable (got ${got})"
 
 it_say "the container tool shows no value"
 "${tool}" inspect "${host}-ng" > "${IT_SANDBOX}/inspect.log" 2>&1
@@ -169,24 +172,25 @@ it_expect_not "${resources}/gateway-config" "${SECRET_VALUE}"
 
 it_say "scoter netlog shows what it did"
 scoter netlog < /dev/null > "${IT_SANDBOX}/netlog.log" 2>&1 || { cat "${IT_SANDBOX}/netlog.log" >&2; it_fail "netlog failed"; }
-it_expect "${IT_SANDBOX}/netlog.log" "GET api.github.com/user -> 401"
-it_expect "${IT_SANDBOX}/netlog.log" "with GITHUB_TOKEN"
-it_expect "${IT_SANDBOX}/netlog.log" "POST api.github.com/user -> 403"
+it_expect "${IT_SANDBOX}/netlog.log" "GET registry.npmjs.org/-/whoami -> 401"
+it_expect "${IT_SANDBOX}/netlog.log" "with NPM_TOKEN"
+it_expect "${IT_SANDBOX}/netlog.log" "POST registry.npmjs.org/-/whoami -> 403"
 it_expect_not "${IT_SANDBOX}/netlog.log" "${SECRET_VALUE}"
 
 it_say "after the gateway restarts, a placeholder waits for scoter gateway-post-start"
 "${tool}" restart "${host}-ng" > /dev/null || it_fail "couldn't restart the gateway"
 waited=0
-until [ "$( status_of -H '"Authorization: Bearer $GITHUB_TOKEN"' https://api.github.com/user )" = 503 ]; do
+until got=$( status_of -H '"Authorization: Bearer $NPM_TOKEN"' https://registry.npmjs.org/-/whoami ) \
+        && [ "${got}" = 503 ]; do
     waited=$(( waited + 5 ))
-    [ "${waited}" -lt 120 ] || it_fail "the restarted gateway didn't refuse the placeholder with 503"
+    [ "${waited}" -lt 120 ] || it_fail "the restarted gateway didn't refuse the placeholder with 503 (got ${got})"
     sleep 5
 done
 scoter gateway-post-start < /dev/null > "${IT_SANDBOX}/post-start.log" 2>&1 \
     || { cat "${IT_SANDBOX}/post-start.log" >&2; it_fail "gateway-post-start failed"; }
 it_expect_not "${IT_SANDBOX}/post-start.log" "${SECRET_VALUE}"
-[ "$( status_of -H '"Authorization: Bearer $GITHUB_TOKEN"' https://api.github.com/user )" = 401 ] \
-    || it_fail "the secret wasn't given again"
+got=$( status_of -H '"Authorization: Bearer $NPM_TOKEN"' https://registry.npmjs.org/-/whoami )
+[ "${got}" = 401 ] || it_fail "the secret wasn't given again (got ${got})"
 it_say "a second gateway-post-start is refused"
 scoter gateway-post-start < /dev/null > "${IT_SANDBOX}/post-start2.log" 2>&1 \
     && it_fail "a second delivery was taken"

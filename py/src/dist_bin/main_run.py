@@ -20,6 +20,7 @@ from surf_scoter_lib import (
     BAD_EXECUTION_ARGS_CODE,
     UserConfig,
     checks,
+    cleanup,
     compose,
     defaults,
     fileutil,
@@ -541,10 +542,28 @@ def _point_clone_at_bundle(
 
 
 def _make_state_dir(config: UserConfig) -> None:
-    """Make the project's state directory, readable only by you, if it isn't there."""
+    """Make the project's state directory, readable only by you, if it isn't there; and mark whose it is."""
     parent = config.optional_path("project-state", "project-state-dir")
-    if parent is not None and not parent.exists():
+    if parent is None:
+        return
+    if not parent.exists():
         parent.mkdir(mode=fileutil.MODE_USER_RWX, parents=True)
+    _mark_project(config, parent)
+
+
+def _mark_project(config: UserConfig, state_dir: Path) -> None:
+    """Name the project in its state directory, for `scoter cleanup` to say whose it is.
+
+    Only a label: a failure is a detail, and the run goes on.
+    """
+    project_dir = config.active_location("project-dir")
+    project_id = config.raw("active-config-locations", "project-id")
+    if project_dir is None or not isinstance(project_id, str) or not project_id:
+        return
+    try:
+        cleanup.write_project_marker(state_dir, os.path.realpath(project_dir), project_id)
+    except (OSError, SurfScoterErr) as err:
+        log.detail(f"Couldn't mark the project state directory as {project_dir}'s: {review.clean(str(err))}")
 
 
 def _ignore_directory(config: UserConfig, vcs_section: str | None, path: Path) -> None:

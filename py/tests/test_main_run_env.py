@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import main_run
-from surf_scoter_lib import compose, fileutil, persistent_store
+from surf_scoter_lib import cleanup, compose, fileutil, persistent_store
 from surf_scoter_lib.err import ConfigErr
 from surf_scoter_lib.user_config import UserConfig
 
@@ -261,3 +261,36 @@ class ProjectCloneTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StateDirMarkerTest(unittest.TestCase):
+    """The run names the project in its state directory, for `scoter cleanup`'s listing."""
+
+    def setUp(self) -> None:
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        self.tmp = Path(os.path.realpath(directory))
+
+    def config(self, project_id: str | None) -> UserConfig:
+        return UserConfig({
+            "active-config-locations": {"project-dir": str(self.tmp / "proj"), "project-id": project_id},
+            "resolved": {"project-state": {"paths": {
+                "project-state-dir": str(self.tmp / "state" / "projects" / "proj-0123456789ab"),
+            }}},
+        })
+
+    def test_marked(self) -> None:
+        """Made, and marked with the project's directory and id; marked again on the next run."""
+        state = self.tmp / "state" / "projects" / "proj-0123456789ab"
+        main_run._make_state_dir(self.config("proj-0123456789ab"))
+        self.assertEqual(cleanup.read_project_marker(state), str(self.tmp / "proj"))
+        (state / cleanup.PROJECT_MARKER).write_text("{}", encoding="utf-8")
+        main_run._make_state_dir(self.config("proj-0123456789ab"))
+        self.assertEqual(cleanup.read_project_marker(state), str(self.tmp / "proj"))
+
+    def test_no_id(self) -> None:
+        """Without a project id, the directory is made, unmarked."""
+        state = self.tmp / "state" / "projects" / "proj-0123456789ab"
+        main_run._make_state_dir(self.config(None))
+        self.assertTrue(state.is_dir())
+        self.assertFalse((state / cleanup.PROJECT_MARKER).exists())
