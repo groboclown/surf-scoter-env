@@ -250,6 +250,13 @@ dev-env-pin-check:
 		echo "WARNING: rust/container changed since SCOTER_COMMIT ($${pin}); update containers/dev-env/Dockerfile." ; \
 	fi
 
+## version-check             Fail when a file's version disagrees with version.txt
+##                           (fix with build-scripts/update-version.py).
+.PHONY: version-check
+lint: version-check
+version-check:
+	$(PYTHON) build-scripts/update-version.py --check
+
 ## dev-env-clean             Delete the local dev-env image.
 .PHONY: dev-env-clean
 clean: dev-env-clean
@@ -360,14 +367,14 @@ python-venv:
 .PHONY: python-ruff
 lint: python-ruff
 python-ruff:
-	cd py && $(VENV_PYTHON) -m ruff check src tests
+	cd py && $(VENV_PYTHON) -m ruff check src tests ../build-scripts/update-version.py
 
 
 ## python-bandit             Run bandit on the Python sources (settings in py/pyproject.toml).
 .PHONY: python-bandit
 lint: python-bandit
 python-bandit:
-	cd py && $(VENV_PYTHON) -m bandit -c pyproject.toml -r src tests
+	cd py && $(VENV_PYTHON) -m bandit -c pyproject.toml -r src tests ../build-scripts/update-version.py
 
 
 # ---------------------------------------------------------------------

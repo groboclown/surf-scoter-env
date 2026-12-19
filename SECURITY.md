@@ -1,5 +1,10 @@
 # Security Policy
 
+## User Security Requirements
+
+Surf Scoter attempts to provide a secure environment and protect the end-user from potentially harmful side-effects of running the dev environment.  However, at some point, the user needs to take on some of the risk in order to perform their tasks.  It is the user's responsibility to understand these risks, as documented in the [security section of the documentation](docs/security/README.md).
+
+
 ## Supported Versions
 
 | Version  | Supported          |
